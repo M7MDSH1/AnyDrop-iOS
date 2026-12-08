@@ -1,0 +1,81 @@
+name: iOS
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Build and test in the iPhone Simulator
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Python for iOS and packages
+        run: bash scripts/setup.sh
+
+      - name: Xcode project
+        run: xcodegen generate
+
+      - name: Start a simulator
+        id: sim
+        run: |
+          udid=$(xcrun simctl list devices available --json | python3 scripts/pick-simulator.py)
+          xcrun simctl list devices | grep "$udid"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+
+      - name: Serve the test video
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory Fixtures > server.log 2>&1 &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -sf http://127.0.0.1:8765/dash/manifest.mpd > /dev/null && break
+            sleep 1
+          done
+
+      - name: Build and test, screen recorded
+        env:
+          TEST_RUNNER_FIXTURE_HTTP_BASE: http://127.0.0.1:8765
+          TEST_RUNNER_FIXTURE_HTTPS_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/Fixtures
+        run: |
+          mkdir -p out
+          xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec=h264 --force out/proof.mp4 &
+          recorder=$!
+          set +e
+          xcodebuild test -project AnyDrop.xcodeproj -scheme AnyDrop \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath out/Tests.xcresult 2>&1 | tee out/xcodebuild.log
+          result=${PIPESTATUS[0]}
+          kill -INT "$recorder"
+          wait "$recorder"
+          exit "$result"
+
+      - name: Screenshots from the tests
+        if: always()
+        run: xcrun xcresulttool export attachments --path out/Tests.xcresult --output-path out/screenshots || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: proof
+          path: |
+            out/proof.mp4
+            out/screenshots
+            out/xcodebuild.log
+            server.log
+          retention-days: 14

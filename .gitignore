@@ -1,0 +1,12 @@
+# Fetched by scripts/setup.sh
+/Python.xcframework/
+/app_packages.iphoneos/
+/app_packages.iphonesimulator/
+# Made by xcodegen
+/AnyDrop.xcodeproj/
+# Build and test output
+/build/
+/DerivedData/
+/out/
+xcuserdata/
+.DS_Store
