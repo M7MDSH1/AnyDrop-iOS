@@ -22,8 +22,12 @@ struct LibraryView: View {
             }
             .overlay {
                 if store.library.isEmpty {
-                    ContentUnavailableView(
-                        "Your tape collection is empty.\nDownload something to get started!", systemImage: "film.stack")
+                    ContentUnavailableView {
+                        VStack(spacing: 12) {
+                            AppMark()
+                            Text("Your tape collection is empty.\nDownload something to get started!")
+                        }
+                    }
                 }
             }
             .overlay(alignment: .bottom) {

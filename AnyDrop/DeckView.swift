@@ -44,7 +44,10 @@ struct DeckView: View {
         case .none:
             if store.jobs.isEmpty {
                 ContentUnavailableView {
-                    Label("Paste a link", systemImage: "link")
+                    VStack(spacing: 12) {
+                        AppMark()
+                        Text("Paste a link")
+                    }
                 } description: {
                     Text("Or share a link to AnyDrop from any app.")
                 }

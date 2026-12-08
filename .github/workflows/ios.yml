@@ -41,6 +41,8 @@ jobs:
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
+          # AnyDrop's look starts from dark, like the Android app; a light screenshot comes after the tests.
+          xcrun simctl ui "$udid" appearance dark
 
       - name: Serve the test media
         run: |
@@ -70,6 +72,14 @@ jobs:
           wait "$recorder"
           exit "$result"
 
+      - name: The Deck in light mode
+        continue-on-error: true
+        run: |
+          xcrun simctl ui "${{ steps.sim.outputs.udid }}" appearance light
+          xcrun simctl launch --terminate-running-process "${{ steps.sim.outputs.udid }}" com.anydrop.app
+          sleep 5
+          xcrun simctl io "${{ steps.sim.outputs.udid }}" screenshot out/light-deck.png
+
       - name: Build for iPhone, unsigned
         run: |
           set -o pipefail
@@ -91,6 +101,7 @@ jobs:
           path: |
             out/tests.mp4
             out/screenshots
+            out/light-deck.png
             out/xcodebuild.log
             out/ipa-build.log
             server.log
