@@ -13,8 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  simulator:
-    name: Build and test in the iPhone Simulator
+  # One job on one Mac: GitHub's macOS arm64 runners are short, and a second job can wait
+  # 15 minutes and then be dropped ("not acquired by Runner").
+  build:
+    name: Simulator tests and unsigned .ipa
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -68,6 +70,16 @@ jobs:
           wait "$recorder"
           exit "$result"
 
+      - name: Build for iPhone, unsigned
+        run: |
+          set -o pipefail
+          xcodebuild build -project AnyDrop.xcodeproj -scheme AnyDrop -configuration Release \
+            -destination generic/platform=iOS -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee out/ipa-build.log
+
+      - name: Check and pack the .ipa
+        run: bash scripts/package-ipa.sh build/Build/Products/Release-iphoneos/AnyDrop.app out/AnyDrop-unsigned.ipa
+
       - name: Screenshots from the tests
         if: always()
         run: xcrun xcresulttool export attachments --path out/Tests.xcresult --output-path out/screenshots || true
@@ -80,46 +92,12 @@ jobs:
             out/tests.mp4
             out/screenshots
             out/xcodebuild.log
+            out/ipa-build.log
             server.log
           retention-days: 14
-
-  ipa:
-    name: Unsigned .ipa for sideloading
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Tools
-        run: |
-          xcodebuild -version
-          brew install xcodegen
-
-      - name: Python for iOS and packages
-        run: bash scripts/setup.sh
-
-      - name: Xcode project
-        run: xcodegen generate
-
-      - name: Build for iPhone, unsigned
-        run: |
-          set -o pipefail
-          xcodebuild build -project AnyDrop.xcodeproj -scheme AnyDrop -configuration Release \
-            -destination generic/platform=iOS -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
-
-      - name: Check and pack the .ipa
-        run: bash scripts/package-ipa.sh build/Build/Products/Release-iphoneos/AnyDrop.app out/AnyDrop-unsigned.ipa
 
       - uses: actions/upload-artifact@v7
         with:
           name: AnyDrop-unsigned-ipa
           path: out/AnyDrop-unsigned.ipa
           retention-days: 30
-
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: ipa-build-log
-          path: build.log
-          retention-days: 14

@@ -41,4 +41,4 @@ Run it on a simulator, or on your iPhone with your own Apple ID: pick your team 
 - Python 3.15 for iOS (from python.org) runs yt-dlp inside the app (`app/anydrop_engine.py`).
 - Apple's AVFoundation joins the picture and sound into one MP4 (`AnyDrop/Engine/Joiner.swift`).
 - Other apps hand links over as `anydrop://add?url=<link>`, percent-encoded. That works from Shortcuts too.
-- CI (`.github/workflows/ios.yml`) has two jobs. One runs the unit tests and UI tests in the Simulator on made-up test media (`scripts/make-fixtures.sh`), recording the screen. The other builds the unsigned .ipa.
+- CI (`.github/workflows/ios.yml`) runs the unit tests and UI tests in the Simulator on made-up test media (`scripts/make-fixtures.sh`), recording the screen, then builds the unsigned .ipa on the same Mac.
