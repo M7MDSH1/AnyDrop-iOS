@@ -12,7 +12,7 @@ An early iPhone port of [AnyDrop](https://github.com/M7MDSH1/AnyDrop) (Android),
 
 ## Install the .ipa (no Mac needed)
 
-1. Open the latest green run under [Actions](../../actions) and download **AnyDrop-unsigned-ipa**. You need to be signed in to GitHub, and it is kept for 30 days.
+1. Download the .ipa from [Releases](../../releases). Builds newer than the last release are under [Actions](../../actions) (latest green run, **AnyDrop-unsigned-ipa**); those need a GitHub login and are kept for 30 days.
 2. Sideload it with [Sideloadly](https://sideloadly.io), [AltStore](https://altstore.io) or [SideStore](https://sidestore.io) using your own Apple ID; they sign it for you. With a free Apple ID it has to be signed again every 7 days, and it uses 2 of the 10 App IDs such an account gets per week (the share extension needs its own).
 3. On iOS 16 or later, turn on Developer Mode when iOS asks (Settings › Privacy & Security).
 
