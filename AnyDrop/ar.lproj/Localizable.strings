@@ -14,6 +14,16 @@
 "Best available" = "الأفضل المتاح";
 "Download" = "تنزيل";
 
+"Browser" = "المتصفح";
+"Search or type a link" = "ابحث أو اكتب رابطًا";
+"Browse & download" = "تصفّح ونزّل";
+"Open any site, then tap Download to pick a quality." = "افتح أي موقع، ثم اضغط تنزيل لتختار الجودة.";
+"Back" = "رجوع";
+"Forward" = "للأمام";
+"Reload" = "إعادة التحميل";
+"Stop loading" = "إيقاف التحميل";
+"Desktop site" = "إصدار سطح المكتب";
+
 "Downloads" = "التنزيلات";
 "Cancel" = "إلغاء";
 "Waiting…" = "في الانتظار…";

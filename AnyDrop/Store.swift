@@ -27,7 +27,7 @@ final class Job: Identifiable {
 /// The app's state: the Deck's link and what it offers, the downloads, and the library.
 @MainActor @Observable
 final class Store {
-    enum Screen: Hashable { case deck, library }
+    enum Screen: Hashable { case deck, browser, library }
 
     enum Lookup {
         case none

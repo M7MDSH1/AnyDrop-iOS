@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AnyDrop browser page</title>
+<style>body { font: 17px -apple-system, sans-serif; margin: 16px; } video { width: 100%; }</style>
+</head>
+<body>
+<h1>AnyDrop browser page</h1>
+<video controls playsinline src="progressive.mp4"></video>
+<p id="check">Checking the ad blocker…</p>
+<script>
+// CI points these three names at this test server (.github/workflows/ios.yml), so only the ad blocker
+// can stop the last two: a server on the ad list, and a site's own "ads." server.
+const loads = host => fetch(`http://${host}:${location.port}/page.html`, { mode: 'no-cors', cache: 'no-store' })
+  .then(() => 'loaded', () => 'stopped');
+Promise.all(['cdn.anydrop.test', 'x.doubleclick.net', 'ads.anydrop.test'].map(loads)).then(([other, list, own]) => {
+  document.getElementById('check').textContent = `Other site ${other}, ad server ${list}, own ad server ${own}`;
+});
+</script>
+</body>
+</html>

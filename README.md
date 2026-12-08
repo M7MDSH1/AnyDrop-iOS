@@ -33,6 +33,7 @@ Run it on a simulator, or on your iPhone with your own Apple ID: pick your team 
 - **No ffmpeg.** iPhone apps can't start other programs. So there is no converting (no MP3), and videos that only come as MPEG-TS (some HLS) can't be saved yet. AnyDrop says so when that happens.
 - **Keep AnyDrop open while it downloads.** iOS pauses apps soon after they leave the screen, so the screen stays on while a download runs.
 - **Sharing to AnyDrop takes two taps.** iOS doesn't let share extensions open their app, so AnyDrop copies the link and asks you to open AnyDrop and tap Paste. Apps and Shortcuts can open `anydrop://add?url=<link, percent-encoded>` to go straight to the choices. The share sheet part has never run anywhere, not even in the Simulator: it is only built and packaged.
+- **The Browser is basic.** One page at a time, Back, Forward, Reload, a desktop-site switch, and Download, which hands the page to the quality choices. Ads are blocked with the Android app's list of ad servers; a blocked request fails, so a site that checks for its ads can tell. No tabs, history or bookmarks yet.
 - **One video per link.** A playlist, or a post with several videos, gives only its first one for now.
 - **Where the files go.** They are in the Files app under On My iPhone › AnyDrop.
 

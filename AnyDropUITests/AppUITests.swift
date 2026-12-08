@@ -29,6 +29,35 @@ final class AppUITests: XCTestCase {
         keepScreenshot(app, "ar-3-library")
     }
 
+    /// The Browser opens a page and hands it to the quality picker; the download lands in the library.
+    func testBrowseAndDownload() throws {
+        let app = XCUIApplication()
+        app.launch()
+        browse(app, to: "\(base)/browser.html", startShot: "7-browser-start")
+        // The first page of a fresh simulator waits for WebKit to start.
+        XCTAssertTrue(app.webViews.staticTexts["AnyDrop browser page"].waitForExistence(timeout: 60), "the page didn't open")
+        keepScreenshot(app, "8-browser-page")
+
+        app.buttons["browse.download"].tap()
+        waitForChoices(app)
+        keepScreenshot(app, "9-browser-choices")
+        download(app, choice: 0)
+
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(libraryItem(app, "AnyDrop browser page").waitForExistence(timeout: 120), "never reached the library")
+    }
+
+    /// CI points three names at the test server, so only the ad blocker can stop the two ad servers.
+    func testBrowserBlocksAds() throws {
+        let app = XCUIApplication()
+        app.launch()
+        browse(app, to: "\(base)/browser.html")
+        let result = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Other site'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 60), "the page never finished its check")
+        keepScreenshot(app, "10-browser-ads")
+        XCTAssertEqual(result.label, "Other site loaded, ad server stopped, own ad server stopped")
+    }
+
     /// Type a link, pick 240p: it downloads and joins, lands in the library, plays, and goes to Photos.
     func testDownloadPlayAndSaveToPhotos() throws {
         let app = XCUIApplication()
@@ -79,6 +108,18 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 30))
         field.tap()
         field.typeText(link + "\n")
+    }
+
+    /// Opens the Browser tab and goes to a page from the address bar.
+    private func browse(_ app: XCUIApplication, to link: String, startShot: String? = nil) {
+        let tab = app.tabBars.buttons["Browser"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 30))
+        tab.tap()
+        let address = app.textFields["browse.address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 10))
+        if let startShot { keepScreenshot(app, startShot) }
+        address.tap()
+        address.typeText(link + "\n")
     }
 
     /// Picks a quality (the first one is picked already) and taps Download.

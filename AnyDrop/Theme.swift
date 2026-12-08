@@ -61,6 +61,7 @@ struct PillButtonStyle: ButtonStyle {
     enum Kind { case primary, tonal }
     let kind: Kind
     let small: Bool
+    @Environment(\.isEnabled) var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -71,7 +72,7 @@ struct PillButtonStyle: ButtonStyle {
             .foregroundStyle(kind == .primary ? Color.onTangerine : Color.tangerineText)
             .background(kind == .primary ? Color.tangerine : Color.tangerineSoft, in: .capsule)
             .contentShape(.capsule)
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .opacity(!isEnabled ? 0.45 : configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.snappy(duration: 0.2), value: configuration.isPressed)
     }
