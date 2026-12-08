@@ -59,6 +59,9 @@ targets:
             APP_PACKAGES_DIR="$PROJECT_DIR/app_packages.iphoneos/"
           fi
           rsync -au --delete "$APP_PACKAGES_DIR" "$CODESIGNING_FOLDER_PATH/app_packages"
+          # The unsigned .ipa build has no signing identity: sign Python's modules ad hoc so the app is
+          # complete. Sideloading tools sign everything again with the user's own Apple ID.
+          export EXPANDED_CODE_SIGN_IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
           install_python Python.xcframework app app_packages
   AnyDropTests:
     type: bundle.unit-test
