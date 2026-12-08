@@ -8,6 +8,8 @@ struct SettingsView: View {
     @AppStorage("maxHeight") private var maxHeight = 0
     @AppStorage("blockAds") private var blockAds = true
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage("audioLanguages") private var audioLanguages = false
+    @AppStorage("subtitles") private var subtitles = false
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -37,6 +39,16 @@ struct SettingsView: View {
                     Text("Downloads")
                 } footer: {
                     Text("Downloads are in the Files app, under On My iPhone › AnyDrop.")
+                }
+                Section {
+                    Toggle("Audio languages", isOn: $audioLanguages)
+                        .tint(Color.tangerine)
+                    Toggle("Subtitles", isOn: $subtitles)
+                        .tint(Color.tangerine)
+                } header: {
+                    Text("Media")
+                } footer: {
+                    Text("Audio languages: pick a dubbed or translated voice when a video has several. Subtitles: offer a video's subtitles to save with it.")
                 }
                 Section("Browser") {
                     Toggle("Block ads", isOn: $blockAds)

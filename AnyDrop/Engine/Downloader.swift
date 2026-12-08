@@ -77,6 +77,10 @@ struct Found {
     var entries: [Entry] = []
     /// YouTube's results for the words in [link].
     var isSearch = false
+    /// The languages its sound comes in, when there are several (dubbed or translated voices), the original
+    /// first; and of its own subtitles.
+    var voices: [String] = []
+    var subtitles: [String] = []
 
     /// A YouTube video's link that also names its playlist (watch?v=…&list=…): the Deck offers the playlist.
     var inPlaylist: Bool {
@@ -112,7 +116,10 @@ enum Downloader {
         let page: String?
         let choices: [Choice]?
         let entries: [Entry]?
+        let voices: [String]?
+        let subtitles: [String]?
         let files: [File]?
+        let subtitle: String?
         let log: [String]?
     }
 
@@ -133,7 +140,8 @@ enum Downloader {
         let reply = try decode(try await PythonEngine.call("lookup", argument, on: PythonEngine.lookups))
         return Found(
             link: link, title: reply.title ?? "", thumbnail: reply.thumbnail.flatMap(URL.init(string:)),
-            uploader: reply.uploader, choices: reply.choices ?? [], entries: reply.entries ?? [])
+            uploader: reply.uploader, choices: reply.choices ?? [], entries: reply.entries ?? [],
+            voices: reply.voices ?? [], subtitles: reply.subtitles ?? [])
     }
 
     /// YouTube's first videos for [query].
@@ -144,20 +152,22 @@ enum Downloader {
     }
 
     /// Downloads [choice] of [link] (its video [item], when it has several) into [folder] as one file named
-    /// after [title], and returns that file, tagged with where it came from (FileTags). Picture and sound that
+    /// after [title], and returns that file, tagged with where it came from (FileTags). [voice] is the language
+    /// of its sound, of Found.voices; [subtitles] a language of Found.subtitles to keep with it. Picture and sound that
     /// come separately are joined into one MP4; [joining] says when that starts. [id] lets cancel(_:) stop it,
     /// even before it starts. A stopped or failed download leaves nothing, unless [keepPartial]: then the same
     /// call with the same [id] goes on from where it stopped, and discard(_:) deletes what it kept.
     static func download(
         _ link: String, _ choice: Choice, title: String, into folder: URL, id: String = UUID().uuidString,
-        item: Int? = nil, cookies: URL? = nil, keepPartial: Bool = false,
+        item: Int? = nil, cookies: URL? = nil, voice: String? = nil, subtitles: String? = nil, keepPartial: Bool = false,
         joining: @escaping @MainActor () -> Void = {}
     ) async throws -> URL {
         let work = workFolder(id)
         do {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             let output = try await download(link, choice, title: title, into: folder, id: id, item: item,
-                                            cookies: cookies, in: work, joining: joining)
+                                            cookies: cookies, voice: voice, subtitles: subtitles, in: work,
+                                            joining: joining)
             try? FileManager.default.removeItem(at: work)
             return output
         } catch {
@@ -187,7 +197,7 @@ enum Downloader {
 
     private static func download(
         _ link: String, _ choice: Choice, title: String, into folder: URL, id: String, item: Int?, cookies: URL?,
-        in work: URL, joining: @escaping @MainActor () -> Void
+        voice: String?, subtitles: String?, in work: URL, joining: @escaping @MainActor () -> Void
     ) async throws -> URL {
         var argument: [String: Any] = ["id": id, "url": link, "outdir": work.path, "format": choice.format]
         if let size = choice.size { argument["size"] = size }
@@ -195,6 +205,11 @@ enum Downloader {
         if choice.format.isEmpty, let height = choice.height { argument["maxheight"] = height }
         if let item { argument["item"] = item }
         if let cookies { argument["cookies"] = cookies.path }
+        if let voice {
+            argument["voice"] = voice
+            argument["audio"] = choice.isAudio
+        }
+        if let subtitles, !choice.isAudio { argument["subtitles"] = subtitles }
         let data = try await PythonEngine.call("download", argument, on: PythonEngine.downloads)
         let reply = try decode(data)
         try Task.checkCancellation()
@@ -225,6 +240,7 @@ enum Downloader {
         FileTags.set(FileTags.item, item.map(String.init), on: output)
         FileTags.set(FileTags.page, reply.page, on: output)
         FileTags.set(FileTags.creator, reply.uploader, on: output)
+        if let subtitle = reply.subtitle { Subtitles.keep(URL(fileURLWithPath: subtitle), for: output) }
         return output
     }
 

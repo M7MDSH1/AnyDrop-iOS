@@ -59,7 +59,7 @@ final class AppUITests: XCTestCase {
         let now = app.descendants(matching: .any)["audio.now"]
         XCTAssertTrue(now.waitForExistence(timeout: 10), "nothing playing")
         // The test sound lasts 5 seconds, less than XCTest takes to look twice: Repeat one keeps it playing.
-        app.buttons["More"].tap()
+        app.buttons["audio.player.more"].tap()
         let one = app.buttons["Repeat one"]
         // A Picker in a Menu shows its options in place or in a submenu.
         if !one.waitForExistence(timeout: 3) { app.buttons["Repeat"].tap() }
@@ -148,6 +148,35 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Nothing matches “zzz”"].waitForExistence(timeout: 10), "search didn't filter")
     }
 
+    /// Edit video turns and crops a video into a new one; Compress says when a video is small already.
+    func testEditAndCompressAVideo() throws {
+        let app = XCUIApplication()
+        app.launch()
+        type(app, "\(base)/edit.html")
+        waitForChoices(app)
+        download(app, choice: 0)
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(libraryItem(app, "AnyDrop edit page").waitForExistence(timeout: 120), "never reached the library")
+
+        let more = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.more.AnyDrop edit page'")).firstMatch
+        more.tap()
+        app.buttons["Edit video"].tap()
+        let save = app.buttons["edit.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 15), "the editor didn't open")
+        app.buttons["Turn"].tap()
+        app.buttons["Square"].tap()
+        keepScreenshot(app, "19-edit")
+        save.tap()
+        let copy = app.buttons.matching(NSPredicate(format: "identifier == 'library.item' AND label CONTAINS '(edit)'")).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 120), "the edited copy isn't in the library")
+
+        more.tap()
+        app.buttons["Compress"].tap()
+        XCTAssertTrue(app.staticTexts["This video is already under 10 MB."].waitForExistence(timeout: 15), "Compress didn't open")
+        keepScreenshot(app, "20-compress")
+        app.buttons["Cancel"].tap()
+    }
+
     /// The same video again asks first: Download anyway adds a copy, Replace swaps the oldest one.
     func testDownloadingAVideoAgainAsksFirst() throws {
         let app = XCUIApplication()
@@ -225,6 +254,47 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(wait(for: both, count: 2, timeout: 120), "not both in the library")
     }
 
+    /// A song goes into a new playlist from its ⋯ menu; the playlist plays, and goes without its songs.
+    func testPlaylists() throws {
+        let app = XCUIApplication()
+        app.launch()
+        type(app, "\(base)/dash/song.mpd")
+        waitForChoices(app)
+        download(app, choice: 2)
+        app.tabBars.buttons["Audio"].tap()
+        let song = app.buttons.matching(NSPredicate(format: "identifier == 'audio.song' AND label BEGINSWITH 'song'")).firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 120), "the song never reached Audio")
+
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'audio.more.song'")).firstMatch.tap()
+        app.buttons["Add to playlist"].tap()
+        app.buttons["New playlist"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "no name field")
+        name.tap()
+        name.typeText("Road trip")
+        app.alerts.buttons["Create"].tap()
+
+        app.buttons["Playlists"].tap()
+        let playlist = app.buttons.matching(
+            NSPredicate(format: "identifier == 'audio.playlist' AND label BEGINSWITH 'Road trip'")).firstMatch
+        XCTAssertTrue(playlist.waitForExistence(timeout: 10), "no playlist")
+        playlist.tap()
+        XCTAssertTrue(app.staticTexts["audio.playlist.name"].waitForExistence(timeout: 10), "the playlist didn't open")
+        XCTAssertTrue(song.waitForExistence(timeout: 10), "the song isn't in the playlist")
+        app.buttons["Play all"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["audio.now"].waitForExistence(timeout: 10), "nothing playing")
+        keepScreenshot(app, "18-playlist")
+
+        app.buttons["audio.playlists.back"].tap()
+        XCTAssertTrue(playlist.waitForExistence(timeout: 10), "not back at the playlists")
+        playlist.swipeLeft()
+        app.buttons["Delete playlist"].tap()
+        app.alerts.buttons["Delete playlist"].tap()
+        XCTAssertTrue(playlist.waitForNonExistence(timeout: 10), "the playlist is still there")
+        app.buttons["Songs"].tap()
+        XCTAssertTrue(song.waitForExistence(timeout: 10), "deleting the playlist deleted its song")
+    }
+
     /// Settings has the Android app's options and says which version this is.
     func testSettings() throws {
         let app = XCUIApplication()
@@ -270,6 +340,47 @@ final class AppUITests: XCTestCase {
         app.tabBars.buttons["Deck"].tap()
         type(app, "\(base)/private/members.html")
         XCTAssertTrue(app.staticTexts["deck.error"].waitForExistence(timeout: 60), "the video still downloads")
+    }
+
+    /// Settings › Media on: a video's other voice is picked on the Deck, its subtitles show in the player,
+    /// and Listen goes on with its sound in Audio.
+    func testSubtitlesAndVoices() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-audioLanguages", "YES", "-subtitles", "YES"]
+        app.launch()
+        type(app, "\(base)/dash/voices.mpd")
+        waitForChoices(app)
+        let voice = app.buttons["deck.voice"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 10), "no Voice picker")
+        voice.tap()
+        app.buttons["Arabic"].tap()
+        keepScreenshot(app, "21-voice")
+        download(app, choice: 1)
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(libraryItem(app, "voices").waitForExistence(timeout: 120), "never reached the library")
+
+        app.tabBars.buttons["Deck"].tap()
+        type(app, "\(base)/subs.html")
+        waitForChoices(app)
+        let subtitles = app.buttons["deck.subtitles"]
+        XCTAssertTrue(subtitles.waitForExistence(timeout: 10), "no Subtitles picker")
+        subtitles.tap()
+        app.buttons["English"].tap()
+        download(app, choice: 0)
+        app.tabBars.buttons["Library"].tap()
+        let video = libraryItem(app, "AnyDrop subtitles page")
+        XCTAssertTrue(video.waitForExistence(timeout: 120), "never reached the library")
+        video.tap()
+        let line = app.staticTexts.matching(
+            NSPredicate(format: "identifier == 'player.subtitle' AND label == 'Second line & more'")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 30), "no subtitles in the player")
+        keepScreenshot(app, "22-subtitles")
+
+        app.buttons["Listen (sound only)"].tap()
+        app.tabBars.buttons["Audio"].tap()
+        let now = app.descendants(matching: .any)["audio.now"]
+        XCTAssertTrue(now.waitForExistence(timeout: 10), "Listen didn't go on in Audio")
+        XCTAssertTrue(now.label.hasPrefix("AnyDrop subtitles page"), now.label)
     }
 
     /// Waits until [query] finds [count] elements.

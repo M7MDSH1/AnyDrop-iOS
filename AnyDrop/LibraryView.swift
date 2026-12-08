@@ -18,6 +18,8 @@ struct LibraryView: View {
     @State private var renaming: URL?
     @State private var askingName = false
     @State private var newName = ""
+    @State private var editing: Editing?
+    @State private var deleting: URL?
     private let columns = [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), alignment: .top)]
 
     private var files: [URL] {
@@ -88,6 +90,14 @@ struct LibraryView: View {
                 }
             }
             .sheet(item: $describing) { InfoSheet(file: $0.file) }
+            .sheet(item: $editing) { request in
+                EditView(file: request.file, compress: request.compress) { notice = $0 }
+            }
+            .alert("Are you sure you want to delete this content?", isPresented: Binding(
+                get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { file in
+                Button("Delete", role: .destructive) { store.delete(file) }
+                Button("Cancel", role: .cancel) {}
+            }
             .overlay(alignment: .bottom) {
                 if let notice {
                     Text(notice)
@@ -103,7 +113,11 @@ struct LibraryView: View {
                 notice = nil
             }
             .navigationTitle("Library")
-            .fullScreenCover(item: $playing) { PlayerView(file: $0.file) }
+            .fullScreenCover(item: $playing) { playback in
+                PlayerView(file: playback.file) {
+                    notice = String(localized: "Playing the sound only — you can turn the screen off")
+                }
+            }
         }
     }
 
@@ -116,6 +130,12 @@ struct LibraryView: View {
             Button("Save sound", systemImage: "music.note") {
                 Task { await saveSound(of: file) }
             }
+            Button("Edit video", systemImage: "scissors") {
+                editing = Editing(file: file, compress: false)
+            }
+            Button("Compress", systemImage: "arrow.down.right.and.arrow.up.left") {
+                editing = Editing(file: file, compress: true)
+            }
         }
         ShareLink(item: file)
         Button("Rename", systemImage: "pencil") {
@@ -127,7 +147,7 @@ struct LibraryView: View {
             describing = Playback(file: file)
         }
         Button("Delete", systemImage: "trash", role: .destructive) {
-            store.delete(file)
+            deleting = file
         }
     }
 
@@ -291,6 +311,13 @@ struct Playback: Identifiable {
     var id: URL { file }
 }
 
+/// A video being edited or compressed.
+private struct Editing: Identifiable {
+    let file: URL
+    let compress: Bool
+    var id: String { file.path + (compress ? "#compress" : "#edit") }
+}
+
 /// A still from the video (or a song's cover), made by the system, with the length on it.
 struct Thumbnail: View {
     let file: URL
@@ -343,13 +370,20 @@ struct Thumbnail: View {
     }
 }
 
-/// Plays a file full screen.
+/// Plays a file full screen, with the subtitles saved with it, from where a video was left; Listen goes on
+/// with its sound in the Audio player.
 struct PlayerView: View {
     let file: URL
+    /// After Listen (sound only), for the Library's notice.
+    var listening: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
+    @Environment(Jukebox.self) private var jukebox
     @State private var player: AVPlayer?
     @State private var playing = false
     @State private var failed = false
+    @State private var cues: [Subtitles.Cue] = []
+    @State private var cue: String?
+    @State private var showsSubtitles = true
 
     var body: some View {
         NavigationStack {
@@ -358,6 +392,22 @@ struct PlayerView: View {
                     ContentUnavailableView("This file can't be played on iPhone.", systemImage: "exclamationmark.triangle")
                 } else {
                     VideoPlayer(player: player)
+                        // Above the playback controls, which hide while it plays; taps go through.
+                        .overlay(alignment: .bottom) {
+                            if showsSubtitles, let cue {
+                                Text(cue)
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.65), in: .rect(cornerRadius: 8))
+                                    .padding(.horizontal, 16)
+                                    .padding(.bottom, 72)
+                                    .allowsHitTesting(false)
+                                    .accessibilityIdentifier("player.subtitle")
+                            }
+                        }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -370,21 +420,70 @@ struct PlayerView: View {
                         .accessibilityValue(playing ? String(localized: "Playing") : "")
                         .accessibilityIdentifier("player.title")
                 }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    if !cues.isEmpty {
+                        Button {
+                            showsSubtitles.toggle()
+                        } label: {
+                            Image(systemName: showsSubtitles ? "captions.bubble.fill" : "captions.bubble")
+                        }
+                        .accessibilityLabel(Text("Subtitles"))
+                    }
+                    if isVideo(file) {
+                        Button("Listen (sound only)", systemImage: "headphones") { listen() }
+                            .labelStyle(.iconOnly)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
         .task {
+            cues = Subtitles.cues(of: file)
             let player = AVPlayer(url: file)
             self.player = player
+            if let at = Self.position(of: file) {
+                _ = await player.seek(to: CMTime(seconds: at, preferredTimescale: 600))
+            }
             player.play()
+            var ticks = 0
             while !Task.isCancelled {
-                playing = player.timeControlStatus == .playing && player.currentTime().seconds > 0.5
+                let now = player.currentTime().seconds
+                playing = player.timeControlStatus == .playing && now > 0.5
                 failed = player.currentItem?.status == .failed
-                try? await Task.sleep(for: .milliseconds(250))
+                cue = cues.first { $0.start <= now && now < $0.end }?.text
+                ticks += 1
+                // Where it is, every 5 seconds while it plays.
+                if ticks % 25 == 0, player.timeControlStatus == .playing { remember(player) }
+                try? await Task.sleep(for: .milliseconds(200))
             }
             player.pause()
+            remember(player)
         }
+    }
+
+    /// Listen (sound only): the Audio player goes on from here, also with the screen off.
+    private func listen() {
+        let at = player?.currentTime().seconds ?? 0
+        player?.pause()
+        jukebox.play([file], from: 0)
+        if at.isFinite, at > 0 { jukebox.seek(to: at) }
+        listening()
+        dismiss()
+    }
+
+    /// Like the Android app, for videos: not before 10 seconds, and forgotten in the last 3.
+    private func remember(_ player: AVPlayer) {
+        guard isVideo(file), let length = player.currentItem?.duration.seconds, length.isFinite else { return }
+        let now = player.currentTime().seconds
+        var positions = UserDefaults.standard.dictionary(forKey: "positions") as? [String: Double] ?? [:]
+        positions[file.lastPathComponent] = now >= 10 && now < length - 3 ? now : nil
+        UserDefaults.standard.set(positions, forKey: "positions")
+    }
+
+    private static func position(of file: URL) -> Double? {
+        guard isVideo(file) else { return nil }
+        return (UserDefaults.standard.dictionary(forKey: "positions") as? [String: Double])?[file.lastPathComponent]
     }
 }

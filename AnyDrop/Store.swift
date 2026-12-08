@@ -17,6 +17,8 @@ final class Job: Identifiable {
         let title: String
         let choice: Choice
         let item: Int?
+        let voice: String?
+        let subtitles: String?
     }
 
     let id: String
@@ -25,25 +27,34 @@ final class Job: Identifiable {
     let choice: Choice
     /// Which video of [link]'s playlist or post, when it has several.
     let item: Int?
+    /// The language of its sound, and of the subtitles kept with it (Settings › Media).
+    let voice: String?
+    let subtitles: String?
     var state = State.waiting
     var bytes: Int64 = 0
     var total: Int64?
 
-    init(link: String, title: String, choice: Choice, item: Int? = nil, id: String = UUID().uuidString) {
+    init(link: String, title: String, choice: Choice, item: Int? = nil, voice: String? = nil, subtitles: String? = nil,
+         id: String = UUID().uuidString) {
         self.id = id
         self.link = link
         self.title = title
         self.choice = choice
         self.item = item
+        self.voice = voice
+        self.subtitles = subtitles
     }
 
     /// One kept from before AnyDrop was closed: paused, to go on from where it stopped.
     convenience init(_ saved: Saved) {
-        self.init(link: saved.link, title: saved.title, choice: saved.choice, item: saved.item, id: saved.id)
+        self.init(link: saved.link, title: saved.title, choice: saved.choice, item: saved.item, voice: saved.voice,
+                  subtitles: saved.subtitles, id: saved.id)
         state = .paused
     }
 
-    var saved: Saved { Saved(id: id, link: link, title: title, choice: choice, item: item) }
+    var saved: Saved {
+        Saved(id: id, link: link, title: title, choice: choice, item: item, voice: voice, subtitles: subtitles)
+    }
 }
 
 /// The app's state: the Deck's link and what it offers, the downloads, and the library.
@@ -75,7 +86,13 @@ final class Store {
     var lookup = Lookup.none
     var jobs: [Job] = []
     var duplicate: Duplicate?
+    /// The voice and subtitles picked for the link looked up (Settings › Media); nil is its usual voice, and
+    /// no subtitles.
+    var voice: String?
+    var subtitleLanguage: String?
     var library: [URL] = []
+    /// The Audio tab's playlists, in the order they were made.
+    private(set) var playlists: [Playlist] = []
     @ObservationIgnored private var running: (job: Job, task: Task<Void, Never>)?
 
     init() {
@@ -84,6 +101,8 @@ final class Store {
             .flatMap { try? JSONDecoder().decode([Job.Saved].self, from: $0) } ?? []
         jobs = saved.map { Job($0) }
         Downloader.discardAll(but: Set(saved.map(\.id)))
+        playlists = UserDefaults.standard.data(forKey: "playlists")
+            .flatMap { try? JSONDecoder().decode([Playlist].self, from: $0) } ?? []
     }
 
     /// The Android app's rule: words search YouTube; a link, a magnet or a host name ("example.org",
@@ -104,6 +123,8 @@ final class Store {
         let link = searching ? text : text.firstMatch(of: #/https?://\S+/#).map { String($0.output) } ?? text
         self.link = link
         lookup = .looking(link)
+        voice = nil
+        subtitleLanguage = nil
         Task {
             let result: Lookup
             do {
@@ -137,7 +158,7 @@ final class Store {
     func download(_ choice: Choice, of found: Found) {
         let existing = choice.isAudio ? [] : copies(of: found.link)
         if existing.isEmpty {
-            start(Job(link: found.link, title: found.title, choice: choice))
+            start(job(choice, of: found))
         } else {
             duplicate = Duplicate(choice: choice, found: found, copies: existing)
         }
@@ -151,7 +172,13 @@ final class Store {
 
     /// Download anyway: one more copy, under a new name.
     func downloadAgain(_ duplicate: Duplicate) {
-        start(Job(link: duplicate.found.link, title: duplicate.found.title, choice: duplicate.choice))
+        start(job(duplicate.choice, of: duplicate.found))
+    }
+
+    /// A download of [choice], in the voice and with the subtitles picked.
+    private func job(_ choice: Choice, of found: Found) -> Job {
+        Job(link: found.link, title: found.title, choice: choice, voice: voice,
+            subtitles: choice.isAudio ? nil : subtitleLanguage)
     }
 
     /// Downloads videos picked from a playlist, a post or a search, as videos or as their sound.
@@ -238,7 +265,8 @@ final class Store {
         let cookies = await SignIns.cookieFile()
         do {
             _ = try await Downloader.download(job.link, job.choice, title: job.title, into: Self.folder, id: job.id,
-                                              item: job.item, cookies: cookies, keepPartial: true) {
+                                              item: job.item, cookies: cookies, voice: job.voice,
+                                              subtitles: job.subtitles, keepPartial: true) {
                 job.state = .joining
             }
             jobs.removeAll { $0 === job }
@@ -271,7 +299,11 @@ final class Store {
     }
 
     func delete(_ file: URL) {
+        Subtitles.forget(file)
         try? FileManager.default.removeItem(at: file)
+        // Like the Android app: a song that goes leaves its playlists too.
+        for index in playlists.indices { playlists[index].songs.removeAll { $0 == file.lastPathComponent } }
+        savePlaylists()
         reloadLibrary()
     }
 
@@ -289,6 +321,11 @@ final class Store {
         } catch {
             throw DownloadError(message: String(localized: "Couldn't rename this file."))
         }
+        // A renamed song stays in its playlists.
+        for index in playlists.indices {
+            playlists[index].songs = playlists[index].songs.map { $0 == file.lastPathComponent ? renamed.lastPathComponent : $0 }
+        }
+        savePlaylists()
         reloadLibrary()
     }
 
@@ -307,5 +344,67 @@ final class Store {
         }
         reloadLibrary()
         return true
+    }
+
+    // MARK: Playlists
+
+    /// The songs of [playlist] that are still in the library, in the order they were added.
+    func songs(in playlist: Playlist) -> [URL] {
+        playlist.songs.compactMap { name in library.first { $0.lastPathComponent == name } }
+    }
+
+    /// A new playlist named [name] (trimmed, 40 characters at most), with [songs] in it; nil without a name.
+    @discardableResult
+    func newPlaylist(_ name: String, with songs: [URL] = []) -> Playlist? {
+        let name = Playlist.name(name)
+        guard !name.isEmpty else { return nil }
+        playlists.append(Playlist(name: name, songs: []))
+        savePlaylists()
+        add(songs, to: playlists[playlists.count - 1].id)
+        return playlists.last
+    }
+
+    func renamePlaylist(_ id: Playlist.ID, to name: String) {
+        let name = Playlist.name(name)
+        guard !name.isEmpty, let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[index].name = name
+        savePlaylists()
+    }
+
+    /// Deletes a playlist; its songs stay in Audio.
+    func deletePlaylist(_ id: Playlist.ID) {
+        playlists.removeAll { $0.id == id }
+        savePlaylists()
+    }
+
+    /// Adds [songs] at the end of a playlist, but not those in it already.
+    func add(_ songs: [URL], to id: Playlist.ID) {
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        for song in songs where !playlists[index].songs.contains(song.lastPathComponent) {
+            playlists[index].songs.append(song.lastPathComponent)
+        }
+        savePlaylists()
+    }
+
+    func remove(_ song: URL, from id: Playlist.ID) {
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[index].songs.removeAll { $0 == song.lastPathComponent }
+        savePlaylists()
+    }
+
+    private func savePlaylists() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(playlists), forKey: "playlists")
+    }
+}
+
+/// A playlist of the Audio tab: songs (files in the library, by name) in the order they were added.
+struct Playlist: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var songs: [String]
+
+    /// A name as typed: trimmed, 40 characters at most, as in the Android app.
+    static func name(_ text: String) -> String {
+        String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
     }
 }

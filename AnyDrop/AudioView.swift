@@ -2,34 +2,74 @@ import AVFoundation
 import MediaPlayer
 import SwiftUI
 
-/// The library's sounds as a song list, played by the Jukebox, like the Android app's Audio tab.
+/// The library's sounds as a song list and in playlists, played by the Jukebox, like the Android app's
+/// Audio tab.
 struct AudioView: View {
+    enum Shelf: Hashable { case songs, playlists }
+
+    /// A playlist being named: a new one (with the songs to put in it), or one being renamed.
+    enum Naming: Equatable {
+        case new([URL])
+        case rename(Playlist.ID)
+    }
+
     @Environment(Store.self) private var store
     @Environment(Jukebox.self) private var jukebox
     @State private var query = ""
+    @State private var shelf = Shelf.songs
+    /// The playlist open in the Playlists view.
+    @State private var open: Playlist.ID?
+    /// Songs waiting for a playlist to go in.
+    @State private var adding: [URL] = []
+    @State private var choosing = false
+    @State private var naming: Naming?
+    @State private var name = ""
+    @State private var deletingPlaylist: Playlist?
+    @State private var deletingSong: URL?
+    @State private var notice: String?
 
-    private var songs: [URL] {
-        store.library.filter { !isVideo($0) && (query.isEmpty || title(of: $0).localizedStandardContains(query)) }
+    private var allSongs: [URL] { store.library.filter { !isVideo($0) } }
+
+    private var songs: [URL] { allSongs.filter(matches) }
+
+    private var openPlaylist: Playlist? { store.playlists.first { $0.id == open } }
+
+    /// Playlists whose name matches, or that have songs that do.
+    private var shownPlaylists: [Playlist] {
+        store.playlists.filter { query.isEmpty || $0.name.localizedStandardContains(query) || store.songs(in: $0).contains(where: matches) }
+    }
+
+    private var namingTitle: LocalizedStringKey {
+        if case .rename? = naming { return "Rename" }
+        return "New playlist"
+    }
+
+    private func matches(_ song: URL) -> Bool {
+        query.isEmpty || title(of: song).localizedStandardContains(query)
     }
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(songs.enumerated()), id: \.element) { index, song in
-                    Button {
-                        jukebox.play(songs, from: index)
-                    } label: {
-                        SongRow(file: song, current: song == jukebox.current)
-                    }
-                    .accessibilityLabel(title(of: song))
-                    .accessibilityIdentifier("audio.song")
-                    .listRowBackground(Color.surface)
+                Picker("Show", selection: $shelf) {
+                    Text("Songs").tag(Shelf.songs)
+                    Text("Playlists").tag(Shelf.playlists)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                if shelf == .songs {
+                    rows(songs, in: nil)
+                } else if let playlist = openPlaylist {
+                    playlistRows(playlist)
+                } else {
+                    playlistsRows
                 }
             }
             .scrollContentBackground(.hidden)
             .background(.page)
             .overlay {
-                if songs.isEmpty {
+                if shelf == .songs, songs.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "headphones")
                             .font(.largeTitle)
@@ -49,12 +89,214 @@ struct AudioView: View {
                     .padding(32)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let notice {
+                    Text(notice)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: .capsule)
+                        .padding(.bottom, 12)
+                }
+            }
+            .task(id: notice) {
+                guard notice != nil else { return }
+                try? await Task.sleep(for: .seconds(3))
+                notice = nil
+            }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search songs…"))
             .navigationTitle("Audio")
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if jukebox.current != nil { NowPlayingBar() }
             }
+            .confirmationDialog("Add to playlist", isPresented: $choosing, titleVisibility: .visible) {
+                ForEach(store.playlists) { playlist in
+                    Button(playlist.name) {
+                        store.add(adding, to: playlist.id)
+                        notice = String(localized: "Added to \(playlist.name)")
+                    }
+                }
+                Button("New playlist") { ask(.new(adding)) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert(Text(namingTitle), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+                TextField("Name, e.g. Road trip", text: $name)
+                Button("Cancel", role: .cancel) {}
+                if case .rename(let id)? = naming {
+                    Button("Save") { store.renamePlaylist(id, to: name) }
+                } else if case .new(let songs)? = naming {
+                    Button("Create") {
+                        if let playlist = store.newPlaylist(name, with: songs), !songs.isEmpty {
+                            notice = String(localized: "Added to \(playlist.name)")
+                        }
+                    }
+                }
+            }
+            .alert("Delete playlist", isPresented: Binding(
+                get: { deletingPlaylist != nil }, set: { if !$0 { deletingPlaylist = nil } }), presenting: deletingPlaylist) { playlist in
+                Button("Delete playlist", role: .destructive) { store.deletePlaylist(playlist.id) }
+                Button("Cancel", role: .cancel) {}
+            } message: { playlist in
+                Text("Delete “\(playlist.name)”? Its songs stay in Audio.")
+            }
+            .alert("Are you sure you want to delete this content?", isPresented: Binding(
+                get: { deletingSong != nil }, set: { if !$0 { deletingSong = nil } }), presenting: deletingSong) { song in
+                Button("Delete", role: .destructive) { store.delete(song) }
+                Button("Cancel", role: .cancel) {}
+            }
         }
+    }
+
+    /// Songs to play, each with its ⋯ menu; [playlist] is the one open, if any.
+    private func rows(_ list: [URL], in playlist: Playlist?) -> some View {
+        ForEach(Array(list.enumerated()), id: \.element) { index, song in
+            HStack(spacing: 4) {
+                Button {
+                    jukebox.play(list, from: index)
+                } label: {
+                    SongRow(file: song, current: song == jukebox.current)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title(of: song))
+                .accessibilityIdentifier("audio.song")
+                Menu {
+                    actions(for: song, in: playlist)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.muted)
+                        .frame(width: 36, height: 40)
+                        .contentShape(.rect)
+                }
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("audio.more.\(title(of: song))")
+            }
+            .contextMenu { actions(for: song, in: playlist) }
+            .listRowBackground(Color.surface)
+        }
+    }
+
+    @ViewBuilder private func actions(for song: URL, in playlist: Playlist?) -> some View {
+        Button("Add to playlist", systemImage: "text.badge.plus") {
+            adding = [song]
+            choosing = true
+        }
+        if let playlist {
+            Button("Remove from playlist", systemImage: "minus.circle") { store.remove(song, from: playlist.id) }
+        }
+        ShareLink(item: song)
+        Button("Delete", systemImage: "trash", role: .destructive) { deletingSong = song }
+    }
+
+    /// The Playlists view: New playlist, then each playlist with how many songs it has.
+    @ViewBuilder private var playlistsRows: some View {
+        Button {
+            ask(.new([]))
+        } label: {
+            Label("New playlist", systemImage: "plus")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.tangerineText)
+        }
+        .accessibilityIdentifier("audio.newPlaylist")
+        .listRowBackground(Color.surface)
+        if store.playlists.isEmpty {
+            Text("No playlists yet. Make one here, or add songs to one from a song's ⋯ menu.")
+                .font(.subheadline)
+                .foregroundStyle(.muted)
+                .listRowBackground(Color.clear)
+        }
+        ForEach(shownPlaylists) { playlist in
+            Button {
+                open = playlist.id
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "music.note.list")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.tangerineText)
+                        .frame(width: 40, height: 40)
+                        .background(Color.tangerineSoft, in: .rect(cornerRadius: 12))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(playlist.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Label {
+                            Text(store.songs(in: playlist).count, format: .number)
+                        } icon: {
+                            Image(systemName: "music.note")
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.faint)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("audio.playlist")
+            .contextMenu { playlistActions(playlist) }
+            // Not role: .destructive here: that hides the row before Delete is confirmed.
+            .swipeActions {
+                Button("Delete playlist", systemImage: "trash") { deletingPlaylist = playlist }
+                    .tint(.red)
+                Button("Rename", systemImage: "pencil") { rename(playlist) }
+            }
+            .listRowBackground(Color.surface)
+        }
+    }
+
+    @ViewBuilder private func playlistActions(_ playlist: Playlist) -> some View {
+        Button("Delete playlist", systemImage: "trash", role: .destructive) { deletingPlaylist = playlist }
+        Button("Rename", systemImage: "pencil") { rename(playlist) }
+    }
+
+    private func rename(_ playlist: Playlist) {
+        name = playlist.name
+        naming = .rename(playlist.id)
+    }
+
+    /// An open playlist: back to Playlists, its name, Play all, and its songs in the order they were added.
+    @ViewBuilder private func playlistRows(_ playlist: Playlist) -> some View {
+        let list = store.songs(in: playlist).filter(matches)
+        VStack(alignment: .leading, spacing: 10) {
+            Button("Playlists", systemImage: "chevron.backward") { open = nil }
+                .buttonStyle(.borderless)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("audio.playlists.back")
+            Text(playlist.name)
+                .font(.title2.weight(.bold))
+                .accessibilityIdentifier("audio.playlist.name")
+            HStack {
+                Label {
+                    Text(list.count, format: .number)
+                } icon: {
+                    Image(systemName: "music.note")
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.muted)
+                Spacer()
+                Button("Play all", systemImage: "play.fill") { jukebox.play(list, from: 0) }
+                    .buttonStyle(.pill(.tonal, small: true))
+                    .disabled(list.isEmpty)
+            }
+        }
+        .listRowBackground(Color.clear)
+        if list.isEmpty {
+            Text("Nothing in this playlist yet. Add songs from a song's ⋯ menu.")
+                .font(.subheadline)
+                .foregroundStyle(.muted)
+                .listRowBackground(Color.clear)
+        }
+        rows(list, in: playlist)
+    }
+
+    private func ask(_ question: Naming) {
+        name = ""
+        naming = question
     }
 }
 
@@ -95,6 +337,7 @@ private struct SongRow: View {
 /// The song playing: its progress, Previous, Play/Pause, Next, and shuffle, repeat and the sleep timer.
 private struct NowPlayingBar: View {
     @Environment(Jukebox.self) private var jukebox
+    @State private var showsQueue = false
 
     var body: some View {
         @Bindable var jukebox = jukebox
@@ -123,6 +366,9 @@ private struct NowPlayingBar: View {
                 }
                 control("Next", "forward.fill") { jukebox.next() }
                 Menu {
+                    if jukebox.queue.count > 1 {
+                        Button("Up next", systemImage: "list.bullet") { showsQueue = true }
+                    }
                     Toggle("Shuffle", systemImage: "shuffle", isOn: $jukebox.shuffle)
                     Picker("Repeat", systemImage: "repeat", selection: $jukebox.repeatMode) {
                         Text("Don't repeat").tag(Jukebox.Repeat.off)
@@ -145,8 +391,10 @@ private struct NowPlayingBar: View {
                         .contentShape(.rect)
                 }
                 .accessibilityLabel("More")
+                .accessibilityIdentifier("audio.player.more")
             }
         }
+        .sheet(isPresented: $showsQueue) { UpNext() }
         .padding(14)
         .background(.surface, in: .rect(cornerRadius: 20))
         .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.hairline) }
@@ -174,6 +422,38 @@ private struct NowPlayingBar: View {
                 .contentShape(.rect)
         }
         .accessibilityLabel(Text(name))
+    }
+}
+
+/// The songs queued to play, the one playing marked; tap one to play it.
+private struct UpNext: View {
+    @Environment(Jukebox.self) private var jukebox
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(jukebox.queue.enumerated()), id: \.offset) { index, song in
+                    Button {
+                        jukebox.play(at: index)
+                    } label: {
+                        SongRow(file: song, current: index == jukebox.index)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.surface)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(.page)
+            .navigationTitle("Up next")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -231,6 +511,11 @@ final class Jukebox {
     func play(_ songs: [URL], from start: Int) {
         queue = songs
         load(start)
+    }
+
+    /// Plays song [position] of the queue (Up next).
+    func play(at position: Int) {
+        load(position)
     }
 
     /// After the library changes: songs renamed or deleted leave the queue, and the one playing stops.

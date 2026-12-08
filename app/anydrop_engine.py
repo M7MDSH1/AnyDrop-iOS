@@ -137,9 +137,23 @@ def _choices(info):
     return choices
 
 
+def _voices(info):
+    """The languages a video's sound comes in, when there are several (dubbed or translated voices),
+    the original first."""
+    sounds = [f for f in info.get('formats') or [] if f.get('vcodec') == 'none' and f.get('ext') == 'm4a']
+    sounds.sort(key=lambda f: -(f.get('language_preference') or 0))
+    voices = list(dict.fromkeys(f['language'] for f in sounds if f.get('language')))
+    return voices if len(voices) > 1 else []
+
+
+def _subtitles(info):
+    """The languages of a video's own subtitles (not YouTube's automatic ones, nor its live chat)."""
+    return sorted(lang for lang, tracks in (info.get('subtitles') or {}).items() if tracks and lang != 'live_chat')
+
+
 def lookup(arg):
     """{"url", "cookies"?} -> {"ok": true, "title", "thumbnail", "uploader", "choices": [{"format", "height",
-    "audio", "size"}], "log"}, or for a playlist or a post with several videos {"ok": true, "title",
+    "audio", "size"}], "voices": [language], "subtitles": [language], "log"}, or for a playlist or a post with several videos {"ok": true, "title",
     "entries": [{"title", "url", "item", "duration", "uploader", "thumbnail"}], "log"},
     or {"ok": false, "error", "log"}."""
     log = _Log()
@@ -169,6 +183,8 @@ def lookup(arg):
             'thumbnail': info.get('thumbnail'),
             'uploader': info.get('uploader') or info.get('channel'),
             'choices': _choices(info),
+            'voices': _voices(info),
+            'subtitles': _subtitles(info),
             'log': log.lines,
         })
     except BaseException as e:  # the app shows any failure; nothing may escape into Swift
@@ -207,9 +223,22 @@ def cancel(arg):
     return '{}'
 
 
+def _in_voice(fmt, voice, audio):
+    """[fmt] with its sound in the language [voice], when the video has it; else [fmt]."""
+    sound = f'ba[ext=m4a][language={voice}]'
+    if audio:
+        return f'{sound}/{fmt}'
+    if fmt and ',' in fmt:  # picture,sound
+        return f'({fmt.split(",")[0]},{sound})/({fmt})'
+    if not fmt:  # the best up to a height (Settings › Maximum quality)
+        return f"(bv[ext=mp4][vcodec~='^(avc|h264)'],{sound})/(bv[ext=mp4],{sound})"
+    return fmt  # one file with its own sound
+
+
 def download(arg):
-    """{"id", "url", "outdir", "format", "size", "item"?, "maxheight"?, "cookies"?} ->
-    {"ok": true, "title", "uploader", "page", "files": [{"path", "vcodec", "acodec", "ext"}], "log"}
+    """{"id", "url", "outdir", "format", "size", "audio"?, "item"?, "maxheight"?, "cookies"?, "voice"?,
+    "subtitles"?} -> {"ok": true, "title", "uploader", "page", "files": [{"path", "vcodec", "acodec", "ext"}],
+    "subtitle": path or null, "log"}
     or {"ok": false, "error", "cancelled", "log"}. Run again with the same id, outdir and format, it goes on
     from where a cancelled run stopped (yt-dlp keeps .part files)."""
     log = _Log()
@@ -232,14 +261,16 @@ def download(arg):
             elif d.get('status') == 'finished':  # one of two files (picture, sound) is done
                 numbers['before'] += d.get('downloaded_bytes') or d.get('total_bytes') or 0
 
+        fmt = args.get('format')
+        if args.get('voice'):
+            fmt = _in_voice(fmt, args['voice'], args.get('audio'))
         opts = _options(
             log,
             args,
             # Which video of a playlist or post; the first when it's one video.
             playlist_items=str(args.get('item') or 1),
             # A choice that has gone since the lookup falls back to the best there is; sound only stays sound.
-            format=args['format'] if args.get('format') == SOUND else
-            f'({args["format"]})/{BEST}' if args.get('format') else BEST,
+            format=fmt if args.get('format') == SOUND else f'({fmt})/{BEST}' if fmt else BEST,
             outtmpl=os.path.join(args['outdir'], '%(id)s.f%(format_id)s.%(ext)s'),
             progress_hooks=[hook],
             fixup='never',  # fixups need ffmpeg
@@ -247,6 +278,8 @@ def download(arg):
         )
         if args.get('maxheight'):  # Settings › Maximum quality: the tallest up to it, else the smallest
             opts['format_sort'] = [f'res:{int(args["maxheight"])}']
+        if args.get('subtitles'):  # one language of the video's own subtitles, saved next to it
+            opts.update(writesubtitles=True, subtitleslangs=[args['subtitles']], subtitlesformat='vtt/srt/best')
         # shortcut: looks the link up again (a few seconds); keeping the lookup would save that.
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = _first(ydl.extract_info(args['url'], download=True))
@@ -257,12 +290,15 @@ def download(arg):
         ]
         if not files:
             raise ValueError('Nothing was downloaded.')
+        subtitle = next((os.path.join(args['outdir'], name) for name in sorted(os.listdir(args['outdir']))
+                         if name.endswith(('.vtt', '.srt'))), None)
         return json.dumps({
             'ok': True,
             'title': info.get('title') or '',
             'uploader': info.get('uploader') or info.get('channel'),
             'page': info.get('webpage_url') or args['url'],
             'files': files,
+            'subtitle': subtitle,
             'log': log.lines,
         })
     except BaseException as e:  # the app shows any failure; nothing may escape into Swift

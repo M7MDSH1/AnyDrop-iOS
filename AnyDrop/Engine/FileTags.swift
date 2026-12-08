@@ -12,6 +12,8 @@ enum FileTags {
     /// The video's own page, for "Open original".
     static let page = "page"
     static let creator = "creator"
+    /// The name of the video's subtitles in Subtitles.folder.
+    static let subtitles = "subtitles"
 
     static func set(_ name: String, _ value: String?, on file: URL) {
         guard let value, !value.isEmpty else { return }
@@ -31,6 +33,78 @@ enum FileTags {
             guard getxattr(path, key, &bytes, size, 0, 0) == size else { return nil }
             return String(decoding: bytes, as: UTF8.self)
         }
+    }
+}
+
+/// Subtitles saved with a video (Settings › Subtitles): a WebVTT or SRT file kept out of sight in
+/// Application Support, which the video's tag names, so the Library and the Files app show only the video.
+enum Subtitles {
+    struct Cue: Equatable {
+        let start: Double
+        let end: Double
+        let text: String
+    }
+
+    static let folder = URL.applicationSupportDirectory.appendingPathComponent("Subtitles", isDirectory: true)
+
+    /// Keeps [file], from a download, as [video]'s subtitles.
+    static func keep(_ file: URL, for video: URL) {
+        let name = UUID().uuidString + "." + file.pathExtension
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: file, to: folder.appendingPathComponent(name))
+            FileTags.set(FileTags.subtitles, name, on: video)
+        } catch {
+            // The video is there all the same, without its subtitles.
+        }
+    }
+
+    static func file(of video: URL) -> URL? {
+        FileTags.get(FileTags.subtitles, of: video).map { folder.appendingPathComponent($0) }
+    }
+
+    /// Deletes [video]'s subtitles, before the video goes.
+    static func forget(_ video: URL) {
+        if let file = file(of: video) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// [video]'s subtitles, in order; none when it has none.
+    static func cues(of video: URL) -> [Cue] {
+        guard let file = file(of: video), let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        return cues(in: text)
+    }
+
+    /// The cues of WebVTT or SRT text, without their styling (<i>, <c>, timestamps inside lines).
+    static func cues(in text: String) -> [Cue] {
+        var cues: [Cue] = []
+        for block in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n") {
+            let lines = block.split(separator: "\n").map(String.init)
+            guard let timing = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
+            let ends = lines[timing].components(separatedBy: "-->")
+            let last = ends.count == 2 ? ends[1].trimmingCharacters(in: .whitespaces).split(separator: " ").first : nil
+            guard let start = seconds(ends[0]), let last, let end = seconds(String(last)) else { continue }
+            let words = lines[(timing + 1)...].joined(separator: "\n")
+                .replacing(#/<[^>]*>/#, with: "")
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&nbsp;", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !words.isEmpty { cues.append(Cue(start: start, end: end, text: words)) }
+        }
+        return cues
+    }
+
+    /// "01:02:03.500", "02:03.500" or SRT's "01:02:03,500" in seconds.
+    private static func seconds(_ text: String) -> Double? {
+        let parts = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".").split(separator: ":")
+        guard (2...3).contains(parts.count) else { return nil }
+        var total = 0.0
+        for part in parts {
+            guard let value = Double(part) else { return nil }
+            total = total * 60 + value
+        }
+        return total
     }
 }
 
@@ -57,18 +131,33 @@ enum SignIns {
         }
     }
 
-    /// The sites that keep the Browser signed in (have cookies), A to Z, by their main domain: "google.com"
-    /// for accounts.google.com.
+    /// The sites that keep the Browser signed in (have cookies), A to Z, by their main domain when WebKit
+    /// knows it ("google.com" for accounts.google.com), else by the cookies' own domain. WebKit lists no
+    /// record for some cookies (a site by its IP address), so the cookies themselves count too.
     @MainActor static func sites() async -> [String] {
-        let records = await WKWebsiteDataStore.default().dataRecords(ofTypes: [WKWebsiteDataTypeCookies])
-        return Set(records.map(\.displayName)).sorted()
+        let store = WKWebsiteDataStore.default()
+        let records = await store.dataRecords(ofTypes: [WKWebsiteDataTypeCookies]).map(\.displayName)
+        var sites = Set(records)
+        for cookie in await store.httpCookieStore.allCookies() {
+            let host = domain(of: cookie)
+            if !records.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { sites.insert(host) }
+        }
+        return sites.sorted()
     }
 
     /// Signs the Browser out of [site], one of sites(): its cookies and everything else it stored.
     @MainActor static func signOut(of site: String) async {
         let store = WKWebsiteDataStore.default()
+        for cookie in await store.httpCookieStore.allCookies() {
+            let host = domain(of: cookie)
+            if host == site || host.hasSuffix("." + site) { await store.httpCookieStore.deleteCookie(cookie) }
+        }
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         let records = await store.dataRecords(ofTypes: types)
         await store.removeData(ofTypes: types, for: records.filter { $0.displayName == site })
+    }
+
+    private static func domain(of cookie: HTTPCookie) -> String {
+        cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
     }
 }

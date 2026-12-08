@@ -165,6 +165,98 @@ final class EngineTests: XCTestCase {
         try await check(video, videos: 1, audios: 1, seconds: 3)
     }
 
+    /// Settings › Media: a video's other voices, and its subtitles, kept with it and gone with it.
+    func testVoicesAndSubtitles() async throws {
+        let folder = try temporaryFolder()
+        let voices = try await Downloader.lookup("\(base)/dash/voices.mpd")
+        XCTAssertEqual(voices.voices, ["en", "ar"])
+        let dubbed = try await Downloader.download(voices.link, voices.choices[1], title: "dubbed", into: folder, voice: "ar")
+        try await check(dubbed, videos: 1, audios: 1, seconds: 5, height: 240)
+
+        let page = try await Downloader.lookup("\(base)/subs.html")
+        XCTAssertEqual(page.subtitles, ["ar", "en"])
+        XCTAssertEqual(page.voices, [])
+        let video = try await Downloader.download(page.link, page.choices[0], title: "subtitled", into: folder, subtitles: "en")
+        let cues = Subtitles.cues(of: video)
+        XCTAssertEqual(cues.first?.text, "Hello from AnyDrop")
+        XCTAssertEqual(cues.last?.text, "Second line & more")
+        let kept = try XCTUnwrap(Subtitles.file(of: video))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+        Subtitles.forget(video)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+    }
+
+    /// WebVTT and SRT read the same, without their styling.
+    func testSubtitleCues() {
+        let vtt = "WEBVTT\n\nNOTE made up\n\n00:01.000 --> 00:02.500 align:start\n<c.colorE5E5E5>Hello</c> <i>there</i>\n\n"
+            + "01:00:00.000 --> 01:00:01.000\nA &amp; B\nline two\n"
+        XCTAssertEqual(Subtitles.cues(in: vtt), [
+            Subtitles.Cue(start: 1, end: 2.5, text: "Hello there"),
+            Subtitles.Cue(start: 3600, end: 3601, text: "A & B\nline two"),
+        ])
+        let srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\nOne\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nTwo\r\n"
+        XCTAssertEqual(Subtitles.cues(in: srt).map(\.text), ["One", "Two"])
+        XCTAssertEqual(Subtitles.cues(in: srt).first?.start, 1)
+    }
+
+    /// Edit video: cut, turned and muted; cropped square and smaller. Each is a new MP4 that plays.
+    func testEditAVideo() async throws {
+        let found = try await Downloader.lookup("\(base)/dash/manifest.mpd")
+        let source = try await download(found, found.choices[0])
+        let folder = try temporaryFolder()
+
+        let turned = folder.appendingPathComponent("turned.mp4")
+        let progress = Reached()
+        try await Editor.export(source, VideoEdit(start: 1, end: 3, turns: 1, sound: false), to: turned) { progress.value = $0 }
+        try await check(turned, videos: 1, audios: 0, seconds: 2, height: 640)
+        let turnedWidth = try await AVURLAsset(url: turned).loadTracks(withMediaType: .video).first?.load(.naturalSize).width
+        XCTAssertEqual(turnedWidth, 360)
+        XCTAssertGreaterThan(progress.value, 0, "it never said how far it got")
+
+        let square = folder.appendingPathComponent("square.mp4")
+        try await Editor.export(source, VideoEdit(aspect: 1, shortSide: 240), to: square)
+        try await check(square, videos: 1, audios: 1, seconds: 5, height: 240)
+        let squareWidth = try await AVURLAsset(url: square).loadTracks(withMediaType: .video).first?.load(.naturalSize).width
+        XCTAssertEqual(squareWidth, 240)
+
+        // Compress: a size it can't reach fails and leaves nothing.
+        let plan = Editor.Plan(videoBitrate: 150_000, audioBitrate: 64_000, shortSide: 240)
+        let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).count
+        do {
+            _ = try await Editor.compress(source, to: 0, plan: plan, named: "never", in: folder, again: {}, progress: { _ in })
+            XCTFail("nothing fits in 0 MB")
+        } catch {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, before)
+        let small = try await Editor.compress(source, to: 1, plan: plan, named: "small", in: folder, again: {}, progress: { _ in })
+        try await check(small, videos: 1, audios: 1, seconds: 5, height: 240)
+        XCTAssertEqual(small.lastPathComponent, "small.mp4")
+    }
+
+    /// Compress: the Android app's sums for size and picture.
+    func testCompressPlans() {
+        XCTAssertEqual(Editor.plan(targetBytes: 16_000_000, seconds: 60, shortSide: 1080, hasSound: true),
+                       Editor.Plan(videoBitrate: 1_834_666, audioBitrate: 128_000, shortSide: 720))
+        // Too long for 10 MB.
+        XCTAssertNil(Editor.plan(targetBytes: 10_000_000, seconds: 600, shortSide: 1080, hasSound: true))
+        // 576p stays 576p when there's room; no sound, no sound bitrate.
+        let roomy = Editor.plan(targetBytes: 100_000_000, seconds: 60, shortSide: 576, hasSound: false)
+        XCTAssertEqual(roomy?.shortSide, 576)
+        XCTAssertEqual(roomy?.audioBitrate, 0)
+        // After going over: less data a second, and one size smaller.
+        XCTAssertEqual(
+            Editor.lowered(Editor.Plan(videoBitrate: 1_000_000, audioBitrate: 128_000, shortSide: 720),
+                           targetBytes: 16_000_000, gotBytes: 20_000_000),
+            Editor.Plan(videoBitrate: 736_000, audioBitrate: 128_000, shortSide: 480))
+        // Even sizes, turned, cut from the middle, smaller.
+        XCTAssertEqual(Editor.outputSize(width: 1920, height: 1080, edit: VideoEdit(turns: 1, aspect: 1)),
+                       CGSize(width: 1080, height: 1080))
+        XCTAssertEqual(Editor.outputSize(width: 1920, height: 1080, edit: VideoEdit(aspect: 1, shortSide: 720)),
+                       CGSize(width: 720, height: 720))
+        XCTAssertEqual(Editor.outputSize(width: 1280, height: 720, edit: VideoEdit(aspect: 9.0 / 16)),
+                       CGSize(width: 406, height: 720))
+        XCTAssertEqual(Editor.outputSize(width: 640, height: 360, edit: VideoEdit(turns: 3)), CGSize(width: 360, height: 640))
+    }
+
     private func temporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -194,4 +286,9 @@ final class EngineTests: XCTestCase {
             XCTAssertEqual(size.height, height)
         }
     }
+}
+
+/// How far an export said it got.
+private final class Reached: @unchecked Sendable {
+    var value = 0.0
 }

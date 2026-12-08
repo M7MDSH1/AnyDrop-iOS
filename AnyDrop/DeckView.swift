@@ -154,6 +154,8 @@ struct DeckView: View {
 /// What a link offers: its title, the qualities to pick from, and Download.
 private struct ChoicesCard: View {
     @Environment(Store.self) private var store
+    @AppStorage("audioLanguages") private var audioLanguages = false
+    @AppStorage("subtitles") private var subtitles = false
     let found: Found
     @State private var picked: Int
 
@@ -161,6 +163,11 @@ private struct ChoicesCard: View {
         self.found = found
         // Settings › Maximum quality; 0 (never set) means the best.
         _picked = State(initialValue: Choice.preferred(in: found.choices, upTo: UserDefaults.standard.integer(forKey: "maxHeight")))
+    }
+
+    /// A language's name in the app's language: "English", "العربية".
+    static func language(_ code: String) -> String {
+        Locale.current.localizedString(forIdentifier: code) ?? code
     }
 
     var body: some View {
@@ -199,6 +206,33 @@ private struct ChoicesCard: View {
                     .accessibilityAddTraits(index == picked ? .isSelected : [])
                     .accessibilityIdentifier("choice.\(index)")
                 }
+            }
+            // Settings › Media: a dubbed or translated voice, and subtitles to save with the video.
+            if audioLanguages, found.voices.count > 1 {
+                Text("Voice").sectionLabel()
+                Picker("Voice", selection: Binding<String?>(
+                    get: { store.voice ?? found.voices.first },
+                    set: { store.voice = $0 == found.voices.first ? nil : $0 })) {
+                    ForEach(found.voices, id: \.self) { code in
+                        Text(Self.language(code)).tag(Optional(code))
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(Color.tangerineText)
+                .accessibilityIdentifier("deck.voice")
+            }
+            if subtitles, !found.subtitles.isEmpty, found.choices.indices.contains(picked), !found.choices[picked].isAudio {
+                Text("Subtitles").sectionLabel()
+                Picker("Subtitles", selection: Binding<String?>(
+                    get: { store.subtitleLanguage }, set: { store.subtitleLanguage = $0 })) {
+                    Text("None").tag(String?.none)
+                    ForEach(found.subtitles, id: \.self) { code in
+                        Text(Self.language(code)).tag(Optional(code))
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(Color.tangerineText)
+                .accessibilityIdentifier("deck.subtitles")
             }
             Button {
                 guard found.choices.indices.contains(picked) else { return }
