@@ -20,6 +20,7 @@ need app_packages/yt_dlp/__init__.py
 need app_packages/certifi/cacert.pem
 need PlugIns/AnyDropShare.appex/AnyDropShare
 need ar.lproj/Localizable.strings
+[ ! -e "$app/python/lib/python3.15/test" ] || fail "CPython's test suite is in the app (scripts/setup.sh removes it)"
 # iOS loads no loose .so files: each of Python's compiled modules must have become a framework.
 loose=$(find "$app" -name '*.so' | head -5)
 [ -z "$loose" ] || fail "loose .so files: $loose"

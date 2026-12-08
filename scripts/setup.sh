@@ -16,6 +16,8 @@ if [ ! -d Python.xcframework ]; then
   mv "$work/Python.xcframework" .
   rm -rf "$work"
 fi
+# CPython's own test suite is 170 of the app's 280 MB, and AnyDrop never runs it.
+find Python.xcframework -type d -path "*/lib/python${PYTHON_VERSION%.*}/test" -prune -exec rm -rf {} +
 
 # Pure-Python packages, the same for device and simulator. A venv keeps pip off the system Python.
 venv=$(mktemp -d)
