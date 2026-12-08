@@ -12,6 +12,9 @@ settings:
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_IDENTITY: "-"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # The app and its share extension must have the same version.
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
 targets:
   AnyDrop:
     type: application
@@ -21,6 +24,7 @@ targets:
     putResourcesBeforeSourcesBuildPhase: true
     sources:
       - path: AnyDrop
+      - path: Shared
       - path: app
         type: folder
         buildPhase: resources
@@ -28,13 +32,16 @@ targets:
       - framework: Python.xcframework
         embed: true
         codeSign: true
+      - target: AnyDropShare
+        embed: true
     settings:
       base:
         PRODUCT_NAME: AnyDrop
         PRODUCT_BUNDLE_IDENTIFIER: com.anydrop.app
-        MARKETING_VERSION: "0.0.1"
-        CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
+        # Keys build settings can't hold (the anydrop:// links, Files app, sound in the background,
+        # Photos); Xcode adds the rest.
+        INFOPLIST_FILE: Support/AnyDrop-Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: AnyDrop
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -63,6 +70,21 @@ targets:
           # complete. Sideloading tools sign everything again with the user's own Apple ID.
           export EXPANDED_CODE_SIGN_IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
           install_python Python.xcframework app app_packages
+  AnyDropShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: AnyDropShare
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.anydrop.app.share
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Support/Share-Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: AnyDrop
+        TARGETED_DEVICE_FAMILY: "1"
+        # It asks the app object to open AnyDrop, which extensions aren't normally allowed to use.
+        APPLICATION_EXTENSION_API_ONLY: NO
   AnyDropTests:
     type: bundle.unit-test
     platform: iOS

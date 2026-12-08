@@ -1,0 +1,3 @@
+/* English is the extension's own language: the text in the code is the English. This file tells iOS it has English. */
+
+"OK" = "OK";

@@ -1,0 +1,3 @@
+/* English is AnyDrop's own language: the text in the code is the English. This file tells iOS the app has English. */
+
+"Deck" = "Deck";

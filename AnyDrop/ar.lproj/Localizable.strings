@@ -1,0 +1,32 @@
+/* AnyDrop in Arabic. The keys are the English text; the wording follows the Android app's Arabic. */
+
+"Deck" = "الديك";
+"Library" = "المكتبة";
+
+"Paste a link…" = "الصق رابطًا…";
+"Paste a link" = "الصق رابطًا";
+"Or share a link to AnyDrop from any app." = "أو شارك رابطًا مع AnyDrop من أي تطبيق.";
+"Fetching…" = "جارٍ الجلب…";
+"Retry" = "إعادة المحاولة";
+"Select what to download" = "اختر ما تريد تنزيله";
+"Download %@" = "تنزيل %@";
+"Sound only" = "صوت فقط";
+"Best available" = "الأفضل المتاح";
+
+"Cancel" = "إلغاء";
+"Waiting…" = "في الانتظار…";
+"Downloading… %@" = "جارٍ التنزيل… %@";
+"Joining video and sound…" = "جارٍ دمج الفيديو والصوت…";
+"This video comes as MPEG-TS, which AnyDrop can't convert on iPhone yet." = "هذا الفيديو بصيغة MPEG-TS، ولا يستطيع AnyDrop تحويلها على الآيفون بعد.";
+
+"Your tape collection is empty.\nDownload something to get started!" = "مجموعتك فارغة.\nنزّل شيئًا لتبدأ!";
+"Save to Photos" = "حفظ في الصور";
+"Delete" = "حذف";
+"More" = "المزيد";
+"Allow AnyDrop to add to Photos in Settings." = "اسمح لـ AnyDrop بالإضافة إلى الصور من الإعدادات.";
+"Saved to Photos" = "حُفظ في الصور";
+"Couldn't save to Photos" = "تعذّر الحفظ في الصور";
+
+"This file can't be played on iPhone." = "تعذّر تشغيل هذا الملف على الآيفون.";
+"Playing" = "قيد التشغيل";
+"Done" = "تم";

@@ -18,6 +18,8 @@ need python/lib/python3.15/os.py
 need app/anydrop_engine.py
 need app_packages/yt_dlp/__init__.py
 need app_packages/certifi/cacert.pem
+need PlugIns/AnyDropShare.appex/AnyDropShare
+need ar.lproj/Localizable.strings
 # iOS loads no loose .so files: each of Python's compiled modules must have become a framework.
 loose=$(find "$app" -name '*.so' | head -5)
 [ -z "$loose" ] || fail "loose .so files: $loose"

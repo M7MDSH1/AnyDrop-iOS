@@ -1,11 +1,16 @@
 import Foundation
 
-/// Runs AnyDrop's Python side (yt-dlp; see app/anydrop_engine.py) one call at a time, off the main thread.
+/// Runs AnyDrop's Python side (yt-dlp; see app/anydrop_engine.py) off the main thread. Downloads run
+/// one at a time and lookups one at a time beside them; progress and cancel never wait behind either.
 enum PythonEngine {
-    private static let queue = DispatchQueue(label: "com.anydrop.python")
+    static let downloads = DispatchQueue(label: "com.anydrop.python.downloads")
+    static let lookups = DispatchQueue(label: "com.anydrop.python.lookups")
+    static let quick = DispatchQueue(label: "com.anydrop.python.quick", attributes: .concurrent)
 
-    /// Calls `anydrop_engine.<function>` with [argument] as JSON and returns its JSON reply.
-    static func call(_ function: String, _ argument: [String: String] = [:]) async throws -> Data {
+    /// Calls `anydrop_engine.<function>` with [argument] as JSON on [queue] and returns its JSON reply.
+    static func call(_ function: String, _ argument: [String: Any] = [:], on queue: DispatchQueue = PythonEngine.quick)
+        async throws -> Data
+    {
         let json = String(decoding: try JSONSerialization.data(withJSONObject: argument), as: UTF8.self)
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
@@ -22,17 +27,29 @@ enum PythonEngine {
 
 struct DownloadError: LocalizedError {
     let message: String
-    let log: [String]
+    var log: [String] = []
+    var cancelled = false
     var errorDescription: String? { message }
 }
 
-/// What a link turned into: one playable file.
-struct Download {
-    let file: URL
-    /// Whether video and audio came separately and were joined here.
-    let joined: Bool
+/// One way to download a link: a picture height (with its sound), sound only, or the best there is.
+struct Choice: Codable, Hashable {
+    /// For yt-dlp; "a,b" downloads a and b separately and the app joins them.
+    let format: String
+    let height: Int?
+    let audio: Bool?
+    /// Bytes, when the site says; 0 when it doesn't.
+    let size: Int64?
+
+    var isAudio: Bool { audio == true }
+}
+
+/// What a link offers.
+struct Found {
+    let link: String
     let title: String
-    let log: [String]
+    let thumbnail: URL?
+    let choices: [Choice]
 }
 
 enum Downloader {
@@ -44,34 +61,113 @@ enum Downloader {
         }
         let ok: Bool
         let error: String?
+        let cancelled: Bool?
         let title: String?
+        let thumbnail: String?
+        let choices: [Choice]?
         let files: [File]?
         let log: [String]?
     }
 
-    /// Downloads [link] with yt-dlp into [folder]. Video and audio that come separately are joined into one MP4.
-    static func download(_ link: String, into folder: URL) async throws -> Download {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let data = try await PythonEngine.call("download", ["url": link, "outdir": folder.path])
+    private static func decode(_ data: Data) throws -> Reply {
         let reply = try JSONDecoder().decode(Reply.self, from: data)
-        let log = reply.log ?? []
-        guard reply.ok, let files = reply.files, let first = files.first else {
-            throw DownloadError(message: reply.error ?? "Nothing was downloaded", log: log)
+        guard reply.ok else {
+            throw DownloadError(message: reply.error ?? "Failed", log: reply.log ?? [], cancelled: reply.cancelled ?? false)
         }
+        return reply
+    }
 
-        let video = files.first { $0.acodec == "none" && $0.vcodec != "none" }
-        let audio = files.first { $0.vcodec == "none" && $0.acodec != "none" }
-        guard let video, let audio else {
-            return Download(file: URL(fileURLWithPath: first.path), joined: false, title: reply.title ?? "", log: log)
+    /// Looks [link] up: its title and what can be downloaded from it.
+    static func lookup(_ link: String) async throws -> Found {
+        let data = try await PythonEngine.call("lookup", ["url": link], on: PythonEngine.lookups)
+        let reply = try decode(data)
+        return Found(
+            link: link, title: reply.title ?? "", thumbnail: reply.thumbnail.flatMap(URL.init(string:)),
+            choices: reply.choices ?? [])
+    }
+
+    /// Downloads [choice] of [link] into [folder] as one file named after [title], and returns that file.
+    /// Picture and sound that come separately are joined into one MP4; [joining] says when that starts.
+    /// [id] lets cancel(_:) stop it, even before it starts.
+    static func download(
+        _ link: String, _ choice: Choice, title: String, into folder: URL, id: String = UUID().uuidString,
+        joining: @escaping @MainActor () -> Void = {}
+    ) async throws -> URL {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("download-\(id)")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+
+        var argument: [String: Any] = ["id": id, "url": link, "outdir": work.path, "format": choice.format]
+        if let size = choice.size { argument["size"] = size }
+        let data = try await PythonEngine.call("download", argument, on: PythonEngine.downloads)
+        let reply = try decode(data)
+        try Task.checkCancellation()
+
+        let files = (reply.files ?? []).map { (url: URL(fileURLWithPath: $0.path), vcodec: $0.vcodec, acodec: $0.acodec) }
+        for file in files { try refuseMpegTS(file.url) }
+        let picture = files.first { $0.acodec == "none" && $0.vcodec != "none" }
+        let sound = files.first { $0.vcodec == "none" && $0.acodec != "none" }
+        let result: URL
+        if let picture, let sound {
+            await joining()
+            result = work.appendingPathComponent("joined.mp4")
+            try await Joiner.join(video: picture.url, audio: sound.url, into: result)
+        } else if let only = files.first {
+            result = only.url
+        } else {
+            throw DownloadError(message: "Nothing was downloaded.", log: reply.log ?? [])
         }
-        let joined = folder.appendingPathComponent("joined.mp4")
-        try await Joiner.join(
-            video: URL(fileURLWithPath: video.path), audio: URL(fileURLWithPath: audio.path), into: joined)
-        return Download(file: joined, joined: true, title: reply.title ?? "", log: log)
+        let output = destination(for: title.isEmpty ? reply.title ?? "" : title, ext: result.pathExtension, in: folder)
+        try FileManager.default.moveItem(at: result, to: output)
+        return output
+    }
+
+    /// How far download [id] has got: bytes so far, and the expected total when known.
+    static func progress(of id: String) async -> (bytes: Int64, total: Int64?) {
+        struct Numbers: Decodable {
+            let bytes: Int64
+            let total: Int64?
+        }
+        guard let data = try? await PythonEngine.call("progress", ["id": id]),
+              let numbers = try? JSONDecoder().decode(Numbers.self, from: data)
+        else { return (0, nil) }
+        return (numbers.bytes, numbers.total)
+    }
+
+    /// Stops download [id] soon, even if it hasn't started yet.
+    static func cancel(_ id: String) async {
+        _ = try? await PythonEngine.call("cancel", ["id": id])
     }
 
     /// Python's and yt-dlp's versions; also shows that Python starts.
     static func versions() async throws -> [String: String] {
         try JSONDecoder().decode([String: String].self, from: try await PythonEngine.call("versions"))
+    }
+
+    /// A file in [folder] named after [title] that doesn't exist yet: "Title.mp4", else "Title 2.mp4", …
+    static func destination(for title: String, ext: String, in folder: URL) -> URL {
+        var name = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        name = String(name.prefix(80))
+        if name.isEmpty { name = "AnyDrop" }
+        let ext = ext.isEmpty ? "mp4" : ext
+        var url = folder.appendingPathComponent(name).appendingPathExtension(ext)
+        var number = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(name) \(number)").appendingPathExtension(ext)
+            number += 1
+        }
+        return url
+    }
+
+    /// HLS often comes as MPEG-TS, which can't become an iPhone video without ffmpeg.
+    private static func refuseMpegTS(_ file: URL) throws {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let head = try handle.read(upToCount: 189) ?? Data()
+        if head.count == 189, head.first == 0x47, head.last == 0x47 {
+            throw DownloadError(
+                message: String(localized: "This video comes as MPEG-TS, which AnyDrop can't convert on iPhone yet."))
+        }
     }
 }

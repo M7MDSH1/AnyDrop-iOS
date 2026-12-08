@@ -2,15 +2,21 @@
 
 An early iPhone port of [AnyDrop](https://github.com/M7MDSH1/AnyDrop) (Android), for developers to try.
 
-**Status: step 1, the proof.** It checks three things: yt-dlp (the download engine) runs inside an iPhone app, video and audio that come separately get joined, and the result plays. There is no real app yet, only one screen where you paste a link.
+**Status: v0.1.** Paste a link, or share it to AnyDrop from another app. Pick a quality and download it. Then play it, save it to Photos or Files, or share it. In English and Arabic.
 
 ## Read this first
 
-- **Never run on a real iPhone.** It is built and tested only in the iPhone Simulator on GitHub's Macs ([Actions](../../actions)).
-- **Real sites are untested.** The tests use a made-up video. YouTube, TikTok, Instagram and others may not work.
+- **Never run on a real iPhone.** It is built and tested only in the iPhone Simulator on GitHub's Macs ([Actions](../../actions)). If you run it on a phone, please open an issue and say what happened.
+- **Real sites are untested.** The tests use made-up videos. YouTube, TikTok, Instagram and others may not work.
 - **Not on the App Store or TestFlight.** Apple doesn't allow apps that download from these sites.
 
-## Try it (Mac with Xcode 26)
+## Install the .ipa (no Mac needed)
+
+1. Open the latest green run under [Actions](../../actions) and download **AnyDrop-unsigned-ipa**. You need to be signed in to GitHub, and it is kept for 30 days.
+2. Sideload it with [Sideloadly](https://sideloadly.io), [AltStore](https://altstore.io) or [SideStore](https://sidestore.io) using your own Apple ID; they sign it for you. With a free Apple ID it has to be signed again every 7 days.
+3. On iOS 16 or later, turn on Developer Mode when iOS asks (Settings › Privacy & Security).
+
+## Build it yourself (Mac with Xcode 26)
 
 ```sh
 brew install xcodegen
@@ -19,11 +25,20 @@ xcodegen generate
 open AnyDrop.xcodeproj
 ```
 
-Run it on a simulator, or on your iPhone with your own Apple ID: pick your team under Signing & Capabilities, and change the bundle ID if Xcode says it's taken.
+Run it on a simulator, or on your iPhone with your own Apple ID: pick your team under Signing & Capabilities for both AnyDrop and AnyDropShare, and change the bundle IDs if Xcode says they're taken.
+
+## What works, and what doesn't yet
+
+- **Joining picture and sound.** YouTube and most big sites send them separately; AnyDrop joins them on the phone without re-encoding. Only H.264 and HEVC are offered, so YouTube tops out around 1080p for now.
+- **No ffmpeg.** iPhone apps can't start other programs. So there is no converting (no MP3), and videos that only come as MPEG-TS (some HLS) can't be saved yet. AnyDrop says so when that happens.
+- **Keep AnyDrop open while it downloads.** iOS pauses apps soon after they leave the screen, so the screen stays on while a download runs.
+- **Sharing to AnyDrop is untested on a real iPhone.** iOS doesn't let share extensions open their app. So AnyDrop copies the link first, then tries to open itself. If iOS refuses, it asks you to open AnyDrop and tap Paste.
+- **One video per link.** A playlist, or a post with several videos, gives only its first one for now.
+- **Where the files go.** They are in the Files app under On My iPhone › AnyDrop.
 
 ## How it works
 
-- Python 3.15 for iOS (from python.org) runs yt-dlp inside the app.
-- iOS apps can't start other programs, so there is no ffmpeg. When video and audio come separately, yt-dlp downloads both and the app joins them with Apple's AVFoundation, without re-encoding.
-
-If you run it on a real iPhone, please open an issue and say what happened.
+- Python 3.15 for iOS (from python.org) runs yt-dlp inside the app (`app/anydrop_engine.py`).
+- Apple's AVFoundation joins the picture and sound into one MP4 (`AnyDrop/Engine/Joiner.swift`).
+- Other apps hand links over as `anydrop://add?url=<link>`, percent-encoded. That works from Shortcuts too.
+- CI (`.github/workflows/ios.yml`) has two jobs. One runs the unit tests and UI tests in the Simulator on made-up test media (`scripts/make-fixtures.sh`), recording the screen. The other builds the unsigned .ipa.

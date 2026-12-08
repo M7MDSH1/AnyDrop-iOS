@@ -40,13 +40,16 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
 
-      - name: Serve the test video
+      - name: Serve the test media
         run: |
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory Fixtures > server.log 2>&1 &
+          python3 scripts/serve-fixtures.py > server.log 2>&1 &
           for _ in 1 2 3 4 5 6 7 8 9 10; do
             curl -sf http://127.0.0.1:8765/dash/manifest.mpd > /dev/null && break
             sleep 1
           done
+
+      - name: Let AnyDrop add to Photos
+        run: xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos-add com.anydrop.app || true
 
       - name: Build and test, screen recorded
         env:
@@ -54,7 +57,7 @@ jobs:
           TEST_RUNNER_FIXTURE_HTTPS_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/Fixtures
         run: |
           mkdir -p out
-          xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec=h264 --force out/proof.mp4 &
+          xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec=h264 --force out/tests.mp4 &
           recorder=$!
           set +e
           xcodebuild test -project AnyDrop.xcodeproj -scheme AnyDrop \
@@ -72,9 +75,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: proof
+          name: simulator-tests
           path: |
-            out/proof.mp4
+            out/tests.mp4
             out/screenshots
             out/xcodebuild.log
             server.log

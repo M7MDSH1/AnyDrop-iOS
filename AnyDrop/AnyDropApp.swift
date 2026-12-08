@@ -1,10 +1,31 @@
+import AVFoundation
 import SwiftUI
 
 @main
 struct AnyDropApp: App {
+    @State private var store = Store()
+    @Environment(\.scenePhase) private var phase
+
+    init() {
+        // Sound plays even when the iPhone is set to silent.
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+    }
+
     var body: some Scene {
         WindowGroup {
-            ProofView()
+            TabView(selection: $store.screen) {
+                Tab("Deck", systemImage: "arrow.down.circle", value: Store.Screen.deck) {
+                    DeckView()
+                }
+                Tab("Library", systemImage: "film.stack", value: Store.Screen.library) {
+                    LibraryView()
+                }
+            }
+            .environment(store)
+            .onOpenURL { store.open($0) }
+            .onChange(of: phase, initial: true) {
+                if phase == .active { store.reloadLibrary() }
+            }
         }
     }
 }
