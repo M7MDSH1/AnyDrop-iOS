@@ -54,9 +54,7 @@ final class AppUITests: XCTestCase {
         let row = app.cells.containing(NSPredicate(format: "label BEGINSWITH 'manifest'")).firstMatch
         row.buttons["library.more"].tap()
         app.buttons["Save to Photos"].tap()
-        // iOS's own question, in case CI couldn't allow it beforehand.
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
-        if allow.waitForExistence(timeout: 3) { allow.tap() }
+        // CI allows Photos beforehand (simctl privacy grant), and the notice only stays 3 seconds.
         XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 30), "not saved to Photos")
         keepScreenshot(app, "4-saved-to-photos")
     }
