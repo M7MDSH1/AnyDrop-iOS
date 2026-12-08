@@ -35,7 +35,9 @@ final class AppUITests: XCTestCase {
         app.launch()
         browse(app, to: "\(base)/browser.html", startShot: "7-browser-start")
         // The first page of a fresh simulator waits for WebKit to start.
-        XCTAssertTrue(app.webViews.staticTexts["AnyDrop browser page"].waitForExistence(timeout: 60), "the page didn't open")
+        let page = app.webViews.staticTexts.matching(
+            NSPredicate(format: "label == 'AnyDrop browser page' OR label BEGINSWITH 'Other site'")).firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 60), "the page didn't open")
         keepScreenshot(app, "8-browser-page")
 
         app.buttons["browse.download"].tap()

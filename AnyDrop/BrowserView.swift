@@ -10,7 +10,7 @@ struct BrowserView: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        WebView(webView: browser.webView)
+        PageView(webView: browser.webView)
             .overlay { cover }
             .safeAreaInset(edge: .top, spacing: 0) { addressBar }
             .safeAreaInset(edge: .bottom, spacing: 0) { controls }
@@ -265,8 +265,9 @@ enum WebAddress {
     }
 }
 
-/// The browser's WKWebView in SwiftUI. Browser makes it once, so the page survives tab switches.
-private struct WebView: UIViewRepresentable {
+/// The browser's WKWebView in SwiftUI (iOS 26's own WebView needs iOS 26). Browser makes it once, so
+/// the page survives tab switches.
+private struct PageView: UIViewRepresentable {
     let webView: WKWebView
 
     func makeUIView(context: Context) -> WKWebView { webView }
