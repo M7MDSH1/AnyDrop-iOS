@@ -2,7 +2,7 @@
 
 An early iPhone port of [AnyDrop](https://github.com/M7MDSH1/AnyDrop) (Android), for developers to try.
 
-**Status: v0.1.** Paste a link, or share it to AnyDrop from another app. Pick a quality and download it. Then play it, save it to Photos or Files, or share it. In English and Arabic.
+**Status: v0.2.** Paste a link, or share it to AnyDrop from another app. Pick a quality and download it. Then play it, save it to Photos or Files, or share it. In English and Arabic, light and dark, with the Android app's look.
 
 ## Read this first
 
