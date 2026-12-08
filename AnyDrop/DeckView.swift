@@ -121,7 +121,9 @@ private struct ChoicesCard: View {
                 AsyncImage(url: found.thumbnail) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
-                    Color.field
+                    Color.field.overlay {
+                        Image(systemName: "film").foregroundStyle(.faint)
+                    }
                 }
                 .frame(width: 112, height: 63)
                 .clipShape(.rect(cornerRadius: 14))

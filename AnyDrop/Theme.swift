@@ -56,9 +56,9 @@ extension Text {
     }
 }
 
-/// The Android app's buttons: primary (tangerine), tonal (soft tangerine) and ghost (outlined).
+/// The Android app's buttons: primary (tangerine) and tonal (soft tangerine).
 struct PillButtonStyle: ButtonStyle {
-    enum Kind { case primary, tonal, ghost }
+    enum Kind { case primary, tonal }
     let kind: Kind
     let small: Bool
 
@@ -68,31 +68,12 @@ struct PillButtonStyle: ButtonStyle {
             .lineLimit(1)
             .padding(.horizontal, small ? 14 : 22)
             .frame(maxWidth: small ? nil : .infinity, minHeight: small ? 36 : 50)
-            .foregroundStyle(textColor)
-            .background(fillColor, in: .capsule)
-            .overlay {
-                if kind == .ghost { Capsule().strokeBorder(.hairline) }
-            }
+            .foregroundStyle(kind == .primary ? Color.onTangerine : Color.tangerineText)
+            .background(kind == .primary ? Color.tangerine : Color.tangerineSoft, in: .capsule)
             .contentShape(.capsule)
             .opacity(configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.snappy(duration: 0.2), value: configuration.isPressed)
-    }
-
-    private var textColor: Color {
-        switch kind {
-        case .primary: Color.onTangerine
-        case .tonal: Color.tangerineText
-        case .ghost: Color.primary
-        }
-    }
-
-    private var fillColor: Color {
-        switch kind {
-        case .primary: Color.tangerine
-        case .tonal: Color.tangerineSoft
-        case .ghost: Color.clear
-        }
     }
 }
 

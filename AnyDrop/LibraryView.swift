@@ -213,8 +213,20 @@ struct Thumbnail: View {
             .accessibilityHidden(true)
             .task(id: file) {
                 let request = QLThumbnailGenerator.Request(
-                    fileAt: file, size: CGSize(width: 320, height: 180), scale: 2, representationTypes: .thumbnail)
+                    fileAt: file, size: CGSize(width: 180, height: 101), scale: 2, representationTypes: .thumbnail)
                 image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage
+                // Quick Look gives no picture for some videos AnyDrop joins; AVFoundation, which plays them, can.
+                if image == nil, isVideo(file) {
+                    let asset = AVURLAsset(url: file)
+                    let seconds = (try? await asset.load(.duration).seconds) ?? 0
+                    let generator = AVAssetImageGenerator(asset: asset)
+                    generator.appliesPreferredTrackTransform = true
+                    generator.maximumSize = CGSize(width: 360, height: 360)
+                    let time = CMTime(seconds: seconds.isFinite ? min(1, seconds / 2) : 0, preferredTimescale: 600)
+                    if let frame = try? await generator.image(at: time) {
+                        image = UIImage(cgImage: frame.image)
+                    }
+                }
             }
     }
 }

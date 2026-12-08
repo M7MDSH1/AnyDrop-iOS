@@ -74,11 +74,20 @@ jobs:
 
       - name: The Deck in light mode
         continue-on-error: true
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
         run: |
-          xcrun simctl ui "${{ steps.sim.outputs.udid }}" appearance light
-          xcrun simctl launch --terminate-running-process "${{ steps.sim.outputs.udid }}" com.anydrop.app
+          xcrun simctl help pbcopy | head -3
+          xcrun simctl help openurl | head -3
+          xcrun simctl ui "$UDID" appearance light
+          # A copied link, so the Paste button looks the way it does when there is something to paste.
+          printf 'https://example.com/video' | xcrun simctl pbcopy "$UDID"
+          xcrun simctl launch --terminate-running-process "$UDID" com.anydrop.app
           sleep 5
-          xcrun simctl io "${{ steps.sim.outputs.udid }}" screenshot out/light-deck.png
+          xcrun simctl io "$UDID" screenshot out/light-deck.png
+          xcrun simctl openurl "$UDID" "anydrop://add?url=http%3A%2F%2F127.0.0.1%3A8765%2Fdash%2Fmanifest.mpd"
+          sleep 20
+          xcrun simctl io "$UDID" screenshot out/light-choices.png
 
       - name: Build for iPhone, unsigned
         run: |
@@ -102,6 +111,7 @@ jobs:
             out/tests.mp4
             out/screenshots
             out/light-deck.png
+            out/light-choices.png
             out/xcodebuild.log
             out/ipa-build.log
             server.log
