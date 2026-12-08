@@ -2,7 +2,7 @@ import XCTest
 @testable import AnyDrop
 
 final class HandoffTests: XCTestCase {
-    /// AnyDrop in the share sheet hands links over as anydrop://add?url=…: a link's own ?, &, =, # and
+    /// Other apps and Shortcuts hand links over as anydrop://add?url=…: a link's own ?, &, =, # and
     /// non-Latin letters must arrive unchanged.
     func testLinkArrivesUnchanged() throws {
         let link = "https://example.com/watch?v=a1&t=2s#start+more/مرحبا"

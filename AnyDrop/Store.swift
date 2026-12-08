@@ -64,7 +64,7 @@ final class Store {
         }
     }
 
-    /// anydrop://add?url=<link>, from AnyDrop in the share sheet or from anywhere else.
+    /// anydrop://add?url=<link>, from another app or a Shortcut.
     func open(_ url: URL) {
         guard let link = Handoff.link(from: url) else { return }
         screen = .deck

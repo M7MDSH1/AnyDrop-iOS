@@ -9,7 +9,7 @@ final class AppUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// A link from another app (anydrop://add?url=…, what AnyDrop in the share sheet sends), in Arabic.
+    /// A link from another app or a Shortcut (anydrop://add?url=…), in Arabic.
     func testArabicAndALinkFromAnotherApp() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ar)", "-AppleLocale", "ar_SA"]

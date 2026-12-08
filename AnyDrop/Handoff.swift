@@ -1,6 +1,6 @@
 import Foundation
 
-/// How a link reaches the app from outside (AnyDrop in the share sheet, Shortcuts, a web page):
+/// How a link reaches the app from outside (Shortcuts, a web page, another app):
 /// anydrop://add?url=<the link, percent-encoded>.
 enum Handoff {
     private static let plain = CharacterSet(

@@ -24,7 +24,6 @@ targets:
     putResourcesBeforeSourcesBuildPhase: true
     sources:
       - path: AnyDrop
-      - path: Shared
       - path: app
         type: folder
         buildPhase: resources
@@ -75,7 +74,6 @@ targets:
     platform: iOS
     sources:
       - path: AnyDropShare
-      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.anydrop.app.share
@@ -83,8 +81,8 @@ targets:
         INFOPLIST_FILE: Support/Share-Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: AnyDrop
         TARGETED_DEVICE_FAMILY: "1"
-        # It asks the app object to open AnyDrop, which extensions aren't normally allowed to use.
-        APPLICATION_EXTENSION_API_ONLY: NO
+        # Xcode 26 refuses to build an extension without it.
+        APPLICATION_EXTENSION_API_ONLY: YES
   AnyDropTests:
     type: bundle.unit-test
     platform: iOS

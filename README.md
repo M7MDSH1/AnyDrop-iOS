@@ -32,7 +32,7 @@ Run it on a simulator, or on your iPhone with your own Apple ID: pick your team 
 - **Joining picture and sound.** YouTube and most big sites send them separately; AnyDrop joins them on the phone without re-encoding. Only H.264 and HEVC are offered, so YouTube tops out around 1080p for now.
 - **No ffmpeg.** iPhone apps can't start other programs. So there is no converting (no MP3), and videos that only come as MPEG-TS (some HLS) can't be saved yet. AnyDrop says so when that happens.
 - **Keep AnyDrop open while it downloads.** iOS pauses apps soon after they leave the screen, so the screen stays on while a download runs.
-- **Sharing to AnyDrop is untested on a real iPhone.** iOS doesn't let share extensions open their app. So AnyDrop copies the link first, then tries to open itself. If iOS refuses, it asks you to open AnyDrop and tap Paste.
+- **Sharing to AnyDrop takes two taps.** iOS doesn't let share extensions open their app, so AnyDrop copies the link and asks you to open AnyDrop and tap Paste. Apps and Shortcuts can open `anydrop://add?url=<link, percent-encoded>` to go straight to the choices. The share sheet part is untested on a real iPhone.
 - **One video per link.** A playlist, or a post with several videos, gives only its first one for now.
 - **Where the files go.** They are in the Files app under On My iPhone › AnyDrop.
 
