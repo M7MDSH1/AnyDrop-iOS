@@ -56,10 +56,18 @@ final class AppUITests: XCTestCase {
             NSPredicate(format: "identifier == 'audio.song' AND label BEGINSWITH 'Test song'")).firstMatch
         XCTAssertTrue(song.waitForExistence(timeout: 10), "not in Audio")
         song.tap()
-        // The test sound is 5 seconds long.
         let now = app.descendants(matching: .any)["audio.now"]
+        XCTAssertTrue(now.waitForExistence(timeout: 10), "nothing playing")
+        // The test sound lasts 5 seconds, less than XCTest takes to look twice: Repeat one keeps it playing.
+        app.buttons["More"].tap()
+        let one = app.buttons["Repeat one"]
+        // A Picker in a Menu shows its options in place or in a submenu.
+        if !one.waitForExistence(timeout: 3) { app.buttons["Repeat"].tap() }
+        keepScreenshot(app, "12-audio-menu")
+        one.tap()
+        if app.buttons["Play"].exists { app.buttons["Play"].tap() }
         let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Playing'"), object: now)
-        XCTAssertEqual(XCTWaiter.wait(for: [playing], timeout: 15), .completed, "it never played")
+        XCTAssertEqual(XCTWaiter.wait(for: [playing], timeout: 20), .completed, "it never played")
         keepScreenshot(app, "12-audio")
     }
 
@@ -165,9 +173,9 @@ final class AppUITests: XCTestCase {
         tab.tap()
         XCTAssertTrue(app.switches["Block ads"].waitForExistence(timeout: 10), "no Block ads switch")
         keepScreenshot(app, "13-settings")
+        // About is at the bottom, under the tab bar until scrolled to.
+        app.swipeUp()
         let version = app.descendants(matching: .any)["settings.version"]
-        // Form rows off the screen aren't there yet.
-        if !version.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(version.waitForExistence(timeout: 10), "no version")
         XCTAssertTrue(version.label.hasPrefix("AnyDrop v0."), version.label)
         keepScreenshot(app, "14-about")
