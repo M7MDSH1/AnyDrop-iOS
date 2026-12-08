@@ -13,7 +13,7 @@ An early iPhone port of [AnyDrop](https://github.com/M7MDSH1/AnyDrop) (Android),
 ## Install the .ipa (no Mac needed)
 
 1. Open the latest green run under [Actions](../../actions) and download **AnyDrop-unsigned-ipa**. You need to be signed in to GitHub, and it is kept for 30 days.
-2. Sideload it with [Sideloadly](https://sideloadly.io), [AltStore](https://altstore.io) or [SideStore](https://sidestore.io) using your own Apple ID; they sign it for you. With a free Apple ID it has to be signed again every 7 days.
+2. Sideload it with [Sideloadly](https://sideloadly.io), [AltStore](https://altstore.io) or [SideStore](https://sidestore.io) using your own Apple ID; they sign it for you. With a free Apple ID it has to be signed again every 7 days, and it uses 2 of the 10 App IDs such an account gets per week (the share extension needs its own).
 3. On iOS 16 or later, turn on Developer Mode when iOS asks (Settings › Privacy & Security).
 
 ## Build it yourself (Mac with Xcode 26)
@@ -32,7 +32,7 @@ Run it on a simulator, or on your iPhone with your own Apple ID: pick your team 
 - **Joining picture and sound.** YouTube and most big sites send them separately; AnyDrop joins them on the phone without re-encoding. Only H.264 and HEVC are offered, so YouTube tops out around 1080p for now.
 - **No ffmpeg.** iPhone apps can't start other programs. So there is no converting (no MP3), and videos that only come as MPEG-TS (some HLS) can't be saved yet. AnyDrop says so when that happens.
 - **Keep AnyDrop open while it downloads.** iOS pauses apps soon after they leave the screen, so the screen stays on while a download runs.
-- **Sharing to AnyDrop takes two taps.** iOS doesn't let share extensions open their app, so AnyDrop copies the link and asks you to open AnyDrop and tap Paste. Apps and Shortcuts can open `anydrop://add?url=<link, percent-encoded>` to go straight to the choices. The share sheet part is untested on a real iPhone.
+- **Sharing to AnyDrop takes two taps.** iOS doesn't let share extensions open their app, so AnyDrop copies the link and asks you to open AnyDrop and tap Paste. Apps and Shortcuts can open `anydrop://add?url=<link, percent-encoded>` to go straight to the choices. The share sheet part has never run anywhere, not even in the Simulator: it is only built and packaged.
 - **One video per link.** A playlist, or a post with several videos, gives only its first one for now.
 - **Where the files go.** They are in the Files app under On My iPhone › AnyDrop.
 
