@@ -113,7 +113,13 @@ struct DeckView: View {
 private struct ChoicesCard: View {
     @Environment(Store.self) private var store
     let found: Found
-    @State private var picked = 0
+    @State private var picked: Int
+
+    init(found: Found) {
+        self.found = found
+        // Settings › Maximum quality; 0 (never set) means the best.
+        _picked = State(initialValue: Choice.preferred(in: found.choices, upTo: UserDefaults.standard.integer(forKey: "maxHeight")))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -268,5 +274,16 @@ extension Choice {
     /// "720p", "Sound only" or "Best available".
     var kind: String {
         isAudio ? String(localized: "Sound only") : height.map { "\($0)p" } ?? String(localized: "Best available")
+    }
+
+    /// The choice picked at first: the tallest video up to [maxHeight] (0: no limit, the first and best),
+    /// else the smallest video.
+    static func preferred(in choices: [Choice], upTo maxHeight: Int) -> Int {
+        guard maxHeight > 0 else { return 0 }
+        let videos = choices.indices.compactMap { index -> (index: Int, height: Int)? in
+            choices[index].isAudio ? nil : choices[index].height.map { (index: index, height: $0) }
+        }
+        if let best = videos.filter({ $0.height <= maxHeight }).max(by: { $0.height < $1.height }) { return best.index }
+        return videos.min(by: { $0.height < $1.height })?.index ?? 0
     }
 }

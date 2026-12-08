@@ -1,0 +1,83 @@
+import SwiftUI
+import UIKit
+
+/// The Android app's settings that mean something on iPhone, and About.
+struct SettingsView: View {
+    @Environment(Store.self) private var store
+    @Environment(Browser.self) private var browser
+    @AppStorage("maxHeight") private var maxHeight = 0
+    @AppStorage("blockAds") private var blockAds = true
+    @AppStorage("appearance") private var appearance = 0
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    /// What the downloads take, together.
+    private var storage: String {
+        let bytes = store.library.reduce(Int64(0)) { total, file in
+            total + Int64((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        }
+        return bytes.formatted(.byteCount(style: .file))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Maximum quality", selection: $maxHeight) {
+                        Text("Best available").tag(0)
+                        Text("Up to 4K (2160p)").tag(2160)
+                        Text("Up to 1080p").tag(1080)
+                        Text("Up to 720p").tag(720)
+                        Text("Up to 480p").tag(480)
+                    }
+                    LabeledContent("Storage", value: storage)
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text("Downloads are in the Files app, under On My iPhone › AnyDrop.")
+                }
+                Section("Browser") {
+                    Toggle("Block ads", isOn: $blockAds)
+                        .tint(Color.tangerine)
+                        .onChange(of: blockAds) { browser.blockAds(blockAds) }
+                }
+                Section("App") {
+                    Picker("Appearance", selection: $appearance) {
+                        Text("System").tag(0)
+                        Text("Light").tag(1)
+                        Text("Dark").tag(2)
+                    }
+                    // iOS keeps each app's language in its own Settings page.
+                    if let settings = URL(string: UIApplication.openSettingsURLString) {
+                        Link("Language", destination: settings)
+                    }
+                    if let code = URL(string: "https://github.com/M7MDSH1/AnyDrop-iOS") {
+                        Link("Source code", destination: code)
+                    }
+                }
+                Section {
+                    VStack(spacing: 8) {
+                        AppMark(size: 56)
+                        Text(verbatim: "AnyDrop v\(version)")
+                            .font(.headline)
+                            .accessibilityIdentifier("settings.version")
+                        Text("Download, keep and play media from anywhere")
+                            .font(.subheadline)
+                            .foregroundStyle(.muted)
+                        Text("Created by M7MDSH · © 2026")
+                            .font(.caption)
+                            .foregroundStyle(.faint)
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(.page)
+            .navigationTitle("Settings")
+        }
+    }
+}

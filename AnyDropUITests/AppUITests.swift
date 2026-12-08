@@ -29,6 +29,40 @@ final class AppUITests: XCTestCase {
         keepScreenshot(app, "ar-3-library")
     }
 
+    /// "Sound only" lands in the library, is renamed there, and plays in the Audio tab.
+    func testAudioFromASoundOnlyDownload() throws {
+        let app = XCUIApplication()
+        app.launch()
+        type(app, "\(base)/dash/manifest.mpd")
+        waitForChoices(app)
+        // The test video's choices: 360p, 240p, Sound only.
+        download(app, choice: 2)
+
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(libraryItem(app, "manifest").waitForExistence(timeout: 120), "never reached the library")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.more.manifest'")).firstMatch.tap()
+        app.buttons["Rename"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "no name field")
+        name.tap()
+        // Wherever the tap leaves the cursor, the name then starts with the new text.
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "Test song")
+        app.alerts.buttons["Rename"].tap()
+        XCTAssertTrue(libraryItem(app, "Test song").waitForExistence(timeout: 10), "not renamed")
+        keepScreenshot(app, "11-renamed")
+
+        app.tabBars.buttons["Audio"].tap()
+        let song = app.buttons.matching(
+            NSPredicate(format: "identifier == 'audio.song' AND label BEGINSWITH 'Test song'")).firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 10), "not in Audio")
+        song.tap()
+        // The test sound is 5 seconds long.
+        let now = app.descendants(matching: .any)["audio.now"]
+        let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Playing'"), object: now)
+        XCTAssertEqual(XCTWaiter.wait(for: [playing], timeout: 15), .completed, "it never played")
+        keepScreenshot(app, "12-audio")
+    }
+
     /// The Browser opens a page and hands it to the quality picker; the download lands in the library.
     func testBrowseAndDownload() throws {
         let app = XCUIApplication()
@@ -82,11 +116,28 @@ final class AppUITests: XCTestCase {
         keepScreenshot(app, "3-playing")
         app.buttons["Done"].tap()
 
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.more.manifest'")).firstMatch.tap()
+        let more = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.more.manifest'")).firstMatch
+        more.tap()
+        app.buttons["Info"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Length"].waitForExistence(timeout: 10), "no Info")
+        keepScreenshot(app, "4-info")
+        app.buttons["Done"].tap()
+
+        more.tap()
         app.buttons["Save to Photos"].tap()
         // CI allows Photos beforehand (simctl privacy grant), and the notice only stays 3 seconds.
         XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 30), "not saved to Photos")
         keepScreenshot(app, "4-saved-to-photos")
+
+        // Last: the sound comes first in the library after this, under the same name.
+        more.tap()
+        app.buttons["Save sound"].tap()
+        XCTAssertTrue(app.staticTexts["Sound saved. It's in Audio."].waitForExistence(timeout: 30), "sound not saved")
+
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("zzz")
+        XCTAssertTrue(app.staticTexts["Nothing matches “zzz”"].waitForExistence(timeout: 10), "search didn't filter")
     }
 
     /// A slow download shows how far it has got, and Cancel stops it.
@@ -103,6 +154,23 @@ final class AppUITests: XCTestCase {
         app.buttons["Cancel"].tap()
         XCTAssertTrue(bar.waitForNonExistence(timeout: 20), "the download didn't stop")
         keepScreenshot(app, "6-cancelled")
+    }
+
+    /// Settings has the Android app's options and says which version this is.
+    func testSettings() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tab = app.tabBars.buttons["Settings"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 30))
+        tab.tap()
+        XCTAssertTrue(app.switches["Block ads"].waitForExistence(timeout: 10), "no Block ads switch")
+        keepScreenshot(app, "13-settings")
+        let version = app.descendants(matching: .any)["settings.version"]
+        // Form rows off the screen aren't there yet.
+        if !version.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(version.waitForExistence(timeout: 10), "no version")
+        XCTAssertTrue(version.label.hasPrefix("AnyDrop v0."), version.label)
+        keepScreenshot(app, "14-about")
     }
 
     private func type(_ app: XCUIApplication, _ link: String) {

@@ -161,6 +161,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Sites are asked for their computer version, the way Safari on a Mac asks.
     private(set) var desktop = false
     @ObservationIgnored private var adRules: Task<Void, Never>?
+    @ObservationIgnored private var adRuleList: WKContentRuleList?
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
 
     /// What the address bar shows: the page, or the one that didn't open.
@@ -181,7 +182,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.allowsBackForwardNavigationGestures = true
         watching = [watch(\.url), watch(\.canGoBack), watch(\.canGoForward), watch(\.isLoading),
                     watch(\.estimatedProgress)]
-        adRules = Task { await blockAds() }
+        adRules = Task { await compileAdRules() }
     }
 
     /// Opens what was typed in the address bar.
@@ -223,10 +224,25 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate {
         progress = webView.estimatedProgress
     }
 
-    private func blockAds() async {
-        let rules = try? await WKContentRuleListStore.default().compileContentRuleList(
+    private func compileAdRules() async {
+        adRuleList = try? await WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "AnyDropAds", encodedContentRuleList: AdBlock.rules)
-        if let rules { webView.configuration.userContentController.add(rules) }
+        // Settings › Block ads; on until it's turned off.
+        if UserDefaults.standard.object(forKey: "blockAds") as? Bool ?? true, let adRuleList {
+            webView.configuration.userContentController.add(adRuleList)
+        }
+    }
+
+    /// Settings › Block ads: turns the blocker on or off, then loads the page again.
+    func blockAds(_ on: Bool) {
+        Task {
+            await adRules?.value
+            guard let adRuleList else { return }
+            let content = webView.configuration.userContentController
+            content.remove(adRuleList)
+            if on { content.add(adRuleList) }
+            if url != nil { reload() }
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

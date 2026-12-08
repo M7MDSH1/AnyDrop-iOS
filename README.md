@@ -2,7 +2,7 @@
 
 An early iPhone port of [AnyDrop](https://github.com/M7MDSH1/AnyDrop) (Android), for developers to try.
 
-**Status: v0.2.** Paste a link, or share it to AnyDrop from another app. Pick a quality and download it. Then play it, save it to Photos or Files, or share it. In English and Arabic, light and dark, with the Android app's look.
+**Status: v0.3.** Paste a link, share it to AnyDrop from another app, or open the page in the built-in Browser. Pick a quality and download it. Then play it, rename it, save it to Photos or Files, keep just its sound, or share it. Sounds play in the Audio tab like songs. In English and Arabic, light and dark, with the Android app's look.
 
 ## Read this first
 
@@ -34,6 +34,9 @@ Run it on a simulator, or on your iPhone with your own Apple ID: pick your team 
 - **Keep AnyDrop open while it downloads.** iOS pauses apps soon after they leave the screen, so the screen stays on while a download runs.
 - **Sharing to AnyDrop takes two taps.** iOS doesn't let share extensions open their app, so AnyDrop copies the link and asks you to open AnyDrop and tap Paste. Apps and Shortcuts can open `anydrop://add?url=<link, percent-encoded>` to go straight to the choices. The share sheet part has never run anywhere, not even in the Simulator: it is only built and packaged.
 - **The Browser is basic.** One page at a time, Back, Forward, Reload, a desktop-site switch, and Download, which hands the page to the quality choices. Ads are blocked with the Android app's list of ad servers; a blocked request fails, so a site that checks for its ads can tell. No tabs, history or bookmarks yet.
+- **The Audio tab** plays every sound in the library as a song list (pick Sound only on the Deck, or Save sound from a video in the Library), with shuffle, repeat and a sleep timer. It is meant to go on with the screen off and show on the lock screen, but the tests only play a song inside the app: the lock screen, background sound and the sleep timer have not been tried yet.
+- **Settings:** Maximum quality (which choice is picked at first), Block ads, Appearance, Language (iOS keeps it on AnyDrop's own page in the Settings app), and how much the downloads take.
+- **Not here yet, from the Android app:** playlists, YouTube search from the Deck, editing and compressing videos, browser tabs, history and translation, signing in to sites, subtitles and audio languages, the warning for something already downloaded, and pausing a download to finish later. WhatsApp statuses and the in-app updater can't be done on iPhone.
 - **One video per link.** A playlist, or a post with several videos, gives only its first one for now.
 - **Where the files go.** They are in the Files app under On My iPhone › AnyDrop.
 

@@ -146,9 +146,7 @@ enum Downloader {
 
     /// A file in [folder] named after [title] that doesn't exist yet: "Title.mp4", else "Title 2.mp4", …
     static func destination(for title: String, ext: String, in folder: URL) -> URL {
-        var name = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        name = String(name.prefix(80))
+        var name = fileName(from: title)
         if name.isEmpty { name = "AnyDrop" }
         let ext = ext.isEmpty ? "mp4" : ext
         var url = folder.appendingPathComponent(name).appendingPathExtension(ext)
@@ -158,6 +156,13 @@ enum Downloader {
             number += 1
         }
         return url
+    }
+
+    /// A title as a file name that stays in its folder: no "/" or ":", no dots or spaces at the ends, 80 at most.
+    static func fileName(from title: String) -> String {
+        let name = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return String(name.prefix(80))
     }
 
     /// HLS often comes as MPEG-TS, which can't become an iPhone video without ffmpeg.

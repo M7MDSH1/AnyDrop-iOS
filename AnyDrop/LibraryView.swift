@@ -4,19 +4,45 @@ import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Everything downloaded: play it, save it to Photos, share it or put it in Files, delete it.
+/// Everything downloaded: play it, save it to Photos, share it or put it in Files, rename it, delete it.
 struct LibraryView: View {
+    enum Filter: Hashable { case all, videos, sound }
+
     @Environment(Store.self) private var store
+    @Environment(Jukebox.self) private var jukebox
     @State private var playing: Playback?
+    @State private var describing: Playback?
     @State private var notice: String?
+    @State private var query = ""
+    @State private var filter = Filter.all
+    @State private var renaming: URL?
+    @State private var askingName = false
+    @State private var newName = ""
     private let columns = [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), alignment: .top)]
+
+    private var files: [URL] {
+        store.library.filter { file in
+            (filter == .all || (filter == .videos) == isVideo(file))
+                && (query.isEmpty || title(of: file).localizedStandardContains(query))
+        }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
+                Picker("Show", selection: $filter) {
+                    Text("All").tag(Filter.all)
+                    Text("Videos").tag(Filter.videos)
+                    Text("Sound").tag(Filter.sound)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
                 LazyVGrid(columns: columns, spacing: 18) {
-                    ForEach(store.library, id: \.self) { file in
+                    ForEach(files, id: \.self) { file in
                         LibraryCard(file: file) {
+                            // One sound at a time.
+                            jukebox.pause()
                             playing = Playback(file: file)
                         } actions: {
                             actions(for: file)
@@ -36,8 +62,32 @@ struct LibraryView: View {
                             .multilineTextAlignment(.center)
                     }
                     .padding(32)
+                } else if files.isEmpty {
+                    Group {
+                        if query.isEmpty {
+                            Text("Nothing here yet.")
+                        } else {
+                            Text("Nothing matches “\(query)”")
+                        }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.muted)
+                    .padding(32)
                 }
             }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search your library…"))
+            .alert("Rename", isPresented: $askingName, presenting: renaming) { file in
+                TextField("New name", text: $newName)
+                Button("Cancel", role: .cancel) {}
+                Button("Rename") {
+                    do {
+                        try store.rename(file, to: newName)
+                    } catch {
+                        notice = error.localizedDescription
+                    }
+                }
+            }
+            .sheet(item: $describing) { InfoSheet(file: $0.file) }
             .overlay(alignment: .bottom) {
                 if let notice {
                     Text(notice)
@@ -63,10 +113,30 @@ struct LibraryView: View {
             Button("Save to Photos", systemImage: "photo.on.rectangle") {
                 Task { await saveToPhotos(file) }
             }
+            Button("Save sound", systemImage: "music.note") {
+                Task { await saveSound(of: file) }
+            }
         }
         ShareLink(item: file)
+        Button("Rename", systemImage: "pencil") {
+            renaming = file
+            newName = title(of: file)
+            askingName = true
+        }
+        Button("Info", systemImage: "info.circle") {
+            describing = Playback(file: file)
+        }
         Button("Delete", systemImage: "trash", role: .destructive) {
             store.delete(file)
+        }
+    }
+
+    private func saveSound(of video: URL) async {
+        do {
+            let saved = try await store.saveSound(of: video)
+            notice = saved ? String(localized: "Sound saved. It's in Audio.") : String(localized: "This sound is already in Audio.")
+        } catch {
+            notice = error.localizedDescription
         }
     }
 
@@ -144,9 +214,37 @@ private struct LibraryCard<Actions: View>: View {
     }
 }
 
+/// A file's title, length and size, and where it is.
+private struct InfoSheet: View {
+    let file: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var info = MediaInfo()
+
+    var body: some View {
+        NavigationStack {
+            List {
+                LabeledContent("Title", value: title(of: file))
+                LabeledContent("Length", value: info.length ?? String(localized: "Unknown"))
+                LabeledContent("Size", value: info.size ?? "")
+                LabeledContent("Saved to", value: String(localized: "Files app › AnyDrop"))
+            }
+            .navigationTitle("Info")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .task { info = await MediaInfo(file) }
+    }
+}
+
 /// What the Library says about a file: its length, and its picture height and size.
-private struct MediaInfo {
+struct MediaInfo {
     var length: String?
+    var size: String?
     var details = ""
 
     init() {}
@@ -160,7 +258,8 @@ private struct MediaInfo {
             parts.append(String(localized: "Sound only"))
         }
         let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        parts.append(Int64(bytes).formatted(.byteCount(style: .file)))
+        size = Int64(bytes).formatted(.byteCount(style: .file))
+        parts.append(size ?? "")
         details = parts.joined(separator: " · ")
         if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
             let pattern: Duration.TimeFormatStyle.Pattern = seconds >= 3600 ? .hourMinuteSecond : .minuteSecond(padMinuteToLength: 2)
@@ -169,7 +268,7 @@ private struct MediaInfo {
     }
 }
 
-private func isVideo(_ file: URL) -> Bool {
+func isVideo(_ file: URL) -> Bool {
     UTType(filenameExtension: file.pathExtension)?.conforms(to: .movie) == true
 }
 
