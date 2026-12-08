@@ -9,25 +9,33 @@ struct LibraryView: View {
     @Environment(Store.self) private var store
     @State private var playing: Playback?
     @State private var notice: String?
+    private let columns = [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), alignment: .top)]
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(store.library, id: \.self) { file in
-                    row(file)
-                }
-                .onDelete { offsets in
-                    offsets.map { store.library[$0] }.forEach { store.delete($0) }
-                }
-            }
-            .overlay {
-                if store.library.isEmpty {
-                    ContentUnavailableView {
-                        VStack(spacing: 12) {
-                            AppMark()
-                            Text("Your tape collection is empty.\nDownload something to get started!")
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(store.library, id: \.self) { file in
+                        LibraryCard(file: file) {
+                            playing = Playback(file: file)
+                        } actions: {
+                            actions(for: file)
                         }
                     }
+                }
+                .padding(16)
+            }
+            .background(.page)
+            .overlay {
+                if store.library.isEmpty {
+                    VStack(spacing: 12) {
+                        AppMark()
+                        Text("Your tape collection is empty.\nDownload something to get started!")
+                            .font(.subheadline)
+                            .foregroundStyle(.muted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(32)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -49,45 +57,17 @@ struct LibraryView: View {
         }
     }
 
-    private func row(_ file: URL) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                playing = Playback(file: file)
-            } label: {
-                HStack(spacing: 12) {
-                    Thumbnail(file: file)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(file.deletingPathExtension().lastPathComponent).lineLimit(2)
-                        Text(size(of: file)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(.rect)
+    /// In each card's ⋯ menu, and on a long press.
+    @ViewBuilder private func actions(for file: URL) -> some View {
+        if isVideo(file) {
+            Button("Save to Photos", systemImage: "photo.on.rectangle") {
+                Task { await saveToPhotos(file) }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("library.item")
-            Menu {
-                if isVideo(file) {
-                    Button("Save to Photos", systemImage: "photo.on.rectangle") {
-                        Task { await saveToPhotos(file) }
-                    }
-                }
-                ShareLink(item: file)
-                Button("Delete", systemImage: "trash", role: .destructive) {
-                    store.delete(file)
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle").imageScale(.large)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("More")
-            .accessibilityIdentifier("library.more")
         }
-    }
-
-    private func size(of file: URL) -> String {
-        let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        return Int64(bytes).formatted(.byteCount(style: .file))
+        ShareLink(item: file)
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            store.delete(file)
+        }
     }
 
     /// AnyDrop may only add to Photos; it never sees what else is there.
@@ -107,6 +87,88 @@ struct LibraryView: View {
     }
 }
 
+/// One file in the grid: its picture and length, its name, "240p · 1.2 MB", and a ⋯ menu.
+private struct LibraryCard<Actions: View>: View {
+    let file: URL
+    let play: () -> Void
+    let actions: Actions
+    @State private var info = MediaInfo()
+
+    init(file: URL, play: @escaping () -> Void, @ViewBuilder actions: () -> Actions) {
+        self.file = file
+        self.play = play
+        self.actions = actions()
+    }
+
+    private var name: String { file.deletingPathExtension().lastPathComponent }
+
+    var body: some View {
+        Button(action: play) {
+            VStack(alignment: .leading, spacing: 8) {
+                Thumbnail(file: file, length: info.length)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(info.details)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.muted)
+                        .lineLimit(1)
+                }
+                .padding(.trailing, 28)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        // The UI tests find a file by its name at the start of the label.
+        .accessibilityLabel(name)
+        .accessibilityValue(info.details)
+        .accessibilityIdentifier("library.item")
+        .overlay(alignment: .bottomTrailing) {
+            Menu {
+                actions
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.muted)
+                    .frame(width: 32, height: 32)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("More")
+            .accessibilityIdentifier("library.more.\(name)")
+        }
+        .contextMenu { actions }
+        .task(id: file) { info = await MediaInfo(file) }
+    }
+}
+
+/// What the Library says about a file: its length, and its picture height and size.
+private struct MediaInfo {
+    var length: String?
+    var details = ""
+
+    init() {}
+
+    init(_ file: URL) async {
+        let asset = AVURLAsset(url: file)
+        var parts: [String] = []
+        if let size = try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize) {
+            parts.append("\(Int(min(size.width, size.height)))p")
+        } else if !isVideo(file) {
+            parts.append(String(localized: "Sound only"))
+        }
+        let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        parts.append(Int64(bytes).formatted(.byteCount(style: .file)))
+        details = parts.joined(separator: " · ")
+        if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
+            let pattern: Duration.TimeFormatStyle.Pattern = seconds >= 3600 ? .hourMinuteSecond : .minuteSecond(padMinuteToLength: 2)
+            length = Duration.seconds(seconds).formatted(.time(pattern: pattern))
+        }
+    }
+}
+
 private func isVideo(_ file: URL) -> Bool {
     UTType(filenameExtension: file.pathExtension)?.conforms(to: .movie) == true
 }
@@ -117,28 +179,43 @@ struct Playback: Identifiable {
     var id: URL { file }
 }
 
-/// A still from the video (or a song's cover), made by the system.
+/// A still from the video (or a song's cover), made by the system, with the length on it.
 struct Thumbnail: View {
     let file: URL
+    var length: String?
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Color.secondary.opacity(0.15)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Image(systemName: isVideo(file) ? "film" : "music.note").foregroundStyle(.secondary)
+        Color.field
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: isVideo(file) ? "film" : "music.note")
+                        .font(.title2)
+                        .foregroundStyle(.faint)
+                }
             }
-        }
-        .frame(width: 80, height: 45)
-        .clipShape(.rect(cornerRadius: 6))
-        .accessibilityHidden(true)
-        .task(id: file) {
-            let request = QLThumbnailGenerator.Request(
-                fileAt: file, size: CGSize(width: 160, height: 90), scale: 2, representationTypes: .thumbnail)
-            image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage
-        }
+            .overlay(alignment: .bottomTrailing) {
+                if let length {
+                    Text(length)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.7), in: .rect(cornerRadius: 6))
+                        .padding(6)
+                }
+            }
+            .clipShape(.rect(cornerRadius: 14))
+            .contentShape(.rect(cornerRadius: 14))
+            .accessibilityHidden(true)
+            .task(id: file) {
+                let request = QLThumbnailGenerator.Request(
+                    fileAt: file, size: CGSize(width: 320, height: 180), scale: 2, representationTypes: .thumbnail)
+                image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage
+            }
     }
 }
 

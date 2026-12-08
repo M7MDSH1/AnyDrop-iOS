@@ -4,15 +4,17 @@
 "Library" = "المكتبة";
 
 "Paste a link…" = "الصق رابطًا…";
+"Clear" = "مسح";
 "Paste a link" = "الصق رابطًا";
 "Or share a link to AnyDrop from any app." = "أو شارك رابطًا مع AnyDrop من أي تطبيق.";
 "Fetching…" = "جارٍ الجلب…";
 "Retry" = "إعادة المحاولة";
-"Select what to download" = "اختر ما تريد تنزيله";
-"Download %@" = "تنزيل %@";
+"Quality" = "اختر الجودة";
 "Sound only" = "صوت فقط";
 "Best available" = "الأفضل المتاح";
+"Download" = "تنزيل";
 
+"Downloads" = "التنزيلات";
 "Cancel" = "إلغاء";
 "Waiting…" = "في الانتظار…";
 "Downloading… %@" = "جارٍ التنزيل… %@";

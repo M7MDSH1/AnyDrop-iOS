@@ -22,7 +22,7 @@ final class AppUITests: XCTestCase {
         app.open(URL(string: "anydrop://add?url=\(link)")!)
         waitForChoices(app)
         keepScreenshot(app, "ar-2-choices")
-        app.buttons["choice.0"].tap()
+        download(app, choice: 0)
 
         library.tap()
         XCTAssertTrue(libraryItem(app, "AnyDrop test page").waitForExistence(timeout: 120), "never reached the library")
@@ -36,7 +36,7 @@ final class AppUITests: XCTestCase {
         type(app, "\(base)/dash/manifest.mpd")
         waitForChoices(app)
         keepScreenshot(app, "1-choices")
-        app.buttons["choice.1"].tap()
+        download(app, choice: 1)
 
         app.tabBars.buttons["Library"].tap()
         let item = libraryItem(app, "manifest")
@@ -51,8 +51,7 @@ final class AppUITests: XCTestCase {
         keepScreenshot(app, "3-playing")
         app.buttons["Done"].tap()
 
-        let row = app.cells.containing(NSPredicate(format: "label BEGINSWITH 'manifest'")).firstMatch
-        row.buttons["library.more"].tap()
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'library.more.manifest'")).firstMatch.tap()
         app.buttons["Save to Photos"].tap()
         // CI allows Photos beforehand (simctl privacy grant), and the notice only stays 3 seconds.
         XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 30), "not saved to Photos")
@@ -65,7 +64,7 @@ final class AppUITests: XCTestCase {
         app.launch()
         type(app, "\(base)/slow/progressive.mp4")
         waitForChoices(app)
-        app.buttons["choice.0"].tap()
+        download(app, choice: 0)
 
         let bar = app.progressIndicators.firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 30), "no progress shown")
@@ -80,6 +79,12 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 30))
         field.tap()
         field.typeText(link + "\n")
+    }
+
+    /// Picks a quality (the first one is picked already) and taps Download.
+    private func download(_ app: XCUIApplication, choice: Int) {
+        app.buttons["choice.\(choice)"].tap()
+        app.buttons["deck.download"].tap()
     }
 
     private func waitForChoices(_ app: XCUIApplication) {

@@ -7,7 +7,7 @@ import UIKit
 extension ShapeStyle where Self == Color {
     /// Behind everything.
     static var page: Color { Color(dark: 0x0D0F12, light: 0xF3F5F8) }
-    static var card: Color { Color(dark: 0x15181D, light: 0xFCFDFE) }
+    static var surface: Color { Color(dark: 0x15181D, light: 0xFCFDFE) }
     /// Fields, option rows and the small squares inside cards.
     static var field: Color { Color(dark: 0x1C2027, light: 0xEEF1F5) }
     static var hairline: Color { Color(dark: 0x2A3039, light: 0xDDE2E9) }
@@ -44,7 +44,7 @@ extension View {
     func card(padding: CGFloat = 16) -> some View {
         self.padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.card, in: .rect(cornerRadius: 20))
+            .background(.surface, in: .rect(cornerRadius: 20))
             .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.hairline) }
     }
 }
