@@ -42,6 +42,7 @@ struct SettingsView: View {
                     Toggle("Block ads", isOn: $blockAds)
                         .tint(Color.tangerine)
                         .onChange(of: blockAds) { browser.blockAds(blockAds) }
+                    NavigationLink("Signed-in sites") { SignInsView() }
                 }
                 Section("App") {
                     Picker("Appearance", selection: $appearance) {
@@ -78,6 +79,59 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(.page)
             .navigationTitle("Settings")
+        }
+    }
+}
+
+/// The sites that keep the Browser signed in. Downloads use those sign-ins; sign out of a site here.
+struct SignInsView: View {
+    @State private var sites: [String]?
+    @State private var leaving: String?
+    @State private var asking = false
+
+    private var leavingSite: String { leaving ?? "" }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(sites ?? [], id: \.self) { site in
+                    HStack {
+                        Text(site)
+                        Spacer(minLength: 8)
+                        Button("Sign out") {
+                            leaving = site
+                            asking = true
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("signin.out.\(site)")
+                    }
+                    .listRowBackground(Color.surface)
+                }
+            } footer: {
+                Text("To download videos only signed-in people can see, sign in to the site in the Browser. Public posts need no sign-in.")
+            }
+        }
+        .overlay {
+            if sites?.isEmpty == true {
+                Text("Not signed in to any site.")
+                    .font(.subheadline)
+                    .foregroundStyle(.muted)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(.page)
+        .navigationTitle("Signed-in sites")
+        .task { sites = await SignIns.sites() }
+        .alert(Text("Sign out of \(leavingSite)?"), isPresented: $asking, presenting: leaving) { site in
+            Button("Sign out", role: .destructive) {
+                Task {
+                    await SignIns.signOut(of: site)
+                    sites = await SignIns.sites()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { site in
+            Text("You'll be signed out of your \(site) account in AnyDrop.")
         }
     }
 }

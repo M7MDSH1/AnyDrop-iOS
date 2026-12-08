@@ -42,4 +42,18 @@ enum Joiner {
         }
         try await export.export(to: output, as: .mp4)
     }
+
+    /// The sound of [file] (a video, or a song in another format) as an M4A song.
+    static func sound(of file: URL, into output: URL) async throws {
+        try? FileManager.default.removeItem(at: output)
+        do {
+            guard let export = AVAssetExportSession(asset: AVURLAsset(url: file), presetName: AVAssetExportPresetAppleM4A) else {
+                throw JoinError.cannotWrite
+            }
+            try await export.export(to: output, as: .m4a)
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw DownloadError(message: String(localized: "Couldn't save the sound."))
+        }
+    }
 }

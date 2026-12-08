@@ -1,4 +1,5 @@
 import AVFoundation
+import WebKit
 import XCTest
 @testable import AnyDrop
 
@@ -86,6 +87,82 @@ final class EngineTests: XCTestCase {
         FileManager.default.createFile(atPath: first.path, contents: Data())
         XCTAssertEqual(Downloader.destination(for: "a/b: c", ext: "mp4", in: folder).lastPathComponent, "a-b- c 2.mp4")
         XCTAssertEqual(Downloader.destination(for: "", ext: "", in: folder).lastPathComponent, "AnyDrop.mp4")
+    }
+
+    /// A page with two videos offers both; each downloads by its number, as a video or as its sound.
+    func testAPostWithTwoVideos() async throws {
+        let found = try await Downloader.lookup("\(base)/two.html")
+        XCTAssertEqual(found.entries.map(\.item), [1, 2])
+        let folder = try temporaryFolder()
+        // The second is DASH: picture and sound, joined, and the file knows where it came from.
+        let video = try await Downloader.download(found.link, .best(upTo: 0), title: "two", into: folder, item: 2)
+        try await check(video, videos: 1, audios: 1, seconds: 5, height: 360)
+        XCTAssertEqual(FileTags.get(FileTags.source, of: video), found.link)
+        XCTAssertEqual(FileTags.get(FileTags.item, of: video), "2")
+        // Settings › Maximum quality reaches videos picked from a list.
+        let small = try await Downloader.download(found.link, .best(upTo: 240), title: "two small", into: folder, item: 2)
+        try await check(small, videos: 1, audios: 1, seconds: 5, height: 240)
+        // The first is one MP4 with no sound of its own to download: the sound is taken out of it.
+        let sound = try await Downloader.download(found.link, .sound, title: "two sound", into: folder, item: 1)
+        XCTAssertEqual(sound.pathExtension, "m4a")
+        try await check(sound, videos: 0, audios: 1, seconds: 3)
+    }
+
+    /// A paused download keeps what it has, and the same download goes on from there.
+    func testAPausedDownloadGoesOn() async throws {
+        let link = "\(base)/slow/progressive.mp4"
+        let found = try await Downloader.lookup(link)
+        let folder = try temporaryFolder()
+        let id = UUID().uuidString
+        let first = Task {
+            try await Downloader.download(link, found.choices[0], title: "paused", into: folder, id: id, keepPartial: true)
+        }
+        var bytes: Int64 = 0
+        var waited = 0
+        while bytes < 16_000, waited < 150 {
+            try await Task.sleep(for: .milliseconds(200))
+            bytes = await Downloader.progress(of: id).bytes
+            waited += 1
+        }
+        XCTAssertGreaterThan(bytes, 0, "it never started")
+        await Downloader.cancel(id)
+        do {
+            _ = try await first.value
+            XCTFail("it should have stopped")
+        } catch let error as DownloadError {
+            XCTAssertTrue(error.cancelled, error.message)
+        }
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("download-\(id)")
+        let kept = (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []
+        XCTAssertTrue(kept.contains { $0.hasSuffix(".part") }, "nothing was kept: \(kept)")
+
+        let file = try await Downloader.download(link, found.choices[0], title: "paused", into: folder, id: id)
+        try await check(file, videos: 1, audios: 1, seconds: 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: work.path), "what it kept was left behind")
+    }
+
+    /// A site that only shows a video to signed-in people gives it to AnyDrop with the Browser's sign-in.
+    @MainActor func testBrowserSignInsReachTheDownload() async throws {
+        let link = "\(base)/private/members.html"
+        do {
+            _ = try await Downloader.lookup(link)
+            XCTFail("it should need the sign-in")
+        } catch {}
+
+        let host = URL(string: base)?.host ?? "127.0.0.1"
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: host, .path: "/", .name: "anydrop_login", .value: "yes"]))
+        let cookies = WKWebsiteDataStore.default().httpCookieStore
+        await cookies.setCookie(cookie)
+        let exported = await SignIns.cookieFile()
+        await cookies.deleteCookie(cookie)
+        let file = try XCTUnwrap(exported, "no cookies.txt")
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let found = try await Downloader.lookup(link, cookies: file)
+        XCTAssertTrue(found.title.hasPrefix("AnyDrop members page"), found.title)
+        let video = try await Downloader.download(found.link, found.choices[0], title: found.title,
+                                                  into: try temporaryFolder(), cookies: file)
+        try await check(video, videos: 1, audios: 1, seconds: 3)
     }
 
     private func temporaryFolder() throws -> URL {

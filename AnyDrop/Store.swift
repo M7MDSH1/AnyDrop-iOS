@@ -2,27 +2,48 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// A download that is waiting, running, or failed. Finished downloads are files in the library.
+/// A download that is waiting, running, paused or failed. Finished downloads are files in the library.
 @Observable
 final class Job: Identifiable {
     enum State: Equatable {
-        case waiting, downloading, joining
+        case waiting, downloading, joining, paused
         case failed(String)
     }
 
-    let id = UUID().uuidString
+    /// What AnyDrop keeps of a download that hasn't finished, so it can go on after AnyDrop was closed.
+    struct Saved: Codable {
+        let id: String
+        let link: String
+        let title: String
+        let choice: Choice
+        let item: Int?
+    }
+
+    let id: String
     let link: String
     let title: String
     let choice: Choice
+    /// Which video of [link]'s playlist or post, when it has several.
+    let item: Int?
     var state = State.waiting
     var bytes: Int64 = 0
     var total: Int64?
 
-    init(link: String, title: String, choice: Choice) {
+    init(link: String, title: String, choice: Choice, item: Int? = nil, id: String = UUID().uuidString) {
+        self.id = id
         self.link = link
         self.title = title
         self.choice = choice
+        self.item = item
     }
+
+    /// One kept from before AnyDrop was closed: paused, to go on from where it stopped.
+    convenience init(_ saved: Saved) {
+        self.init(link: saved.link, title: saved.title, choice: saved.choice, item: saved.item, id: saved.id)
+        state = .paused
+    }
+
+    var saved: Saved { Saved(id: id, link: link, title: title, choice: choice, item: item) }
 }
 
 /// The app's state: the Deck's link and what it offers, the downloads, and the library.
@@ -32,9 +53,18 @@ final class Store {
 
     enum Lookup {
         case none
+        /// A link being looked up, or words being searched for on YouTube.
         case looking(String)
         case found(Found)
         case failed(link: String, message: String)
+    }
+
+    /// A video that is in the library already, waiting for Replace, Download anyway or Cancel.
+    struct Duplicate {
+        let choice: Choice
+        let found: Found
+        /// Its copies in the library, oldest first.
+        let copies: [URL]
     }
 
     /// Finished files go in Documents, so they also show in the Files app (On My iPhone › AnyDrop).
@@ -44,19 +74,50 @@ final class Store {
     var link = ""
     var lookup = Lookup.none
     var jobs: [Job] = []
+    var duplicate: Duplicate?
     var library: [URL] = []
     @ObservationIgnored private var running: (job: Job, task: Task<Void, Never>)?
 
-    /// Looks up a pasted, typed or shared link.
-    func look(_ text: String) {
-        let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !link.isEmpty else { return }
+    init() {
+        // Downloads that hadn't finished when AnyDrop was closed wait, paused, with what they had.
+        let saved = UserDefaults.standard.data(forKey: "downloads")
+            .flatMap { try? JSONDecoder().decode([Job.Saved].self, from: $0) } ?? []
+        jobs = saved.map { Job($0) }
+        Downloader.discardAll(but: Set(saved.map(\.id)))
+    }
+
+    /// The Android app's rule: words search YouTube; a link, a magnet or a host name ("example.org",
+    /// "youtube.com/watch?v=…") is looked up.
+    nonisolated static func isSearch(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains("://"), !text.lowercased().hasPrefix("magnet:") else { return false }
+        return text.wholeMatch(of: #/[\-\p{L}\p{N}]+(\.[\-\p{L}\p{N}]+)+(/\S*)?/#) == nil
+    }
+
+    /// Looks up a pasted, typed or shared link, or searches YouTube for words. [playlist] lists the playlist
+    /// a video's link names, instead of the video.
+    func look(_ text: String, playlist: Bool = false) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let searching = Self.isSearch(text)
+        // A link in other words: "look at this https://…".
+        let link = searching ? text : text.firstMatch(of: #/https?://\S+/#).map { String($0.output) } ?? text
         self.link = link
         lookup = .looking(link)
         Task {
             let result: Lookup
             do {
-                result = .found(try await Downloader.lookup(link))
+                if searching {
+                    let found = try await Downloader.search(link)
+                    result = found.entries.isEmpty
+                        ? .failed(link: link, message: String(localized: "No YouTube results for “\(link)”."))
+                        : .found(found)
+                } else {
+                    // The Browser's sign-ins, for sites that only show a video to signed-in people.
+                    let cookies = await SignIns.cookieFile()
+                    defer { if let cookies { try? FileManager.default.removeItem(at: cookies) } }
+                    result = .found(try await Downloader.lookup(link, cookies: cookies, playlist: playlist))
+                }
             } catch {
                 result = .failed(link: link, message: error.localizedDescription)
             }
@@ -72,24 +133,82 @@ final class Store {
         look(link)
     }
 
+    /// Downloads a choice of a looked-up link. A video that is in the library already asks first.
     func download(_ choice: Choice, of found: Found) {
-        jobs.append(Job(link: found.link, title: found.title, choice: choice))
+        let existing = choice.isAudio ? [] : copies(of: found.link)
+        if existing.isEmpty {
+            start(Job(link: found.link, title: found.title, choice: choice))
+        } else {
+            duplicate = Duplicate(choice: choice, found: found, copies: existing)
+        }
+    }
+
+    /// Replace: the oldest copy goes, and the video downloads again.
+    func replace(_ duplicate: Duplicate) {
+        if let oldest = duplicate.copies.first { delete(oldest) }
+        downloadAgain(duplicate)
+    }
+
+    /// Download anyway: one more copy, under a new name.
+    func downloadAgain(_ duplicate: Duplicate) {
+        start(Job(link: duplicate.found.link, title: duplicate.found.title, choice: duplicate.choice))
+    }
+
+    /// Downloads videos picked from a playlist, a post or a search, as videos or as their sound.
+    func download(_ entries: [Entry], of found: Found, sound: Bool) {
+        let choice = sound ? Choice.sound : .best(upTo: UserDefaults.standard.integer(forKey: "maxHeight"))
+        for entry in entries {
+            // Search results and playlists give each video's own link; a post's videos are its items.
+            jobs.append(Job(link: entry.url ?? found.link, title: entry.title, choice: choice,
+                            item: entry.url == nil ? entry.item : nil))
+        }
         lookup = .none
         link = ""
         runNext()
     }
 
-    func cancel(_ job: Job) {
-        if running?.job === job {
-            running?.task.cancel()
-            Task { await Downloader.cancel(job.id) }
-        } else {
-            jobs.removeAll { $0 === job }
+    private func start(_ job: Job) {
+        jobs.append(job)
+        lookup = .none
+        link = ""
+        runNext()
+    }
+
+    /// The library's videos from [link] itself (not from one of its items), oldest first.
+    private func copies(of link: String) -> [URL] {
+        library.reversed().filter {
+            isVideo($0) && FileTags.get(FileTags.source, of: $0) == link && FileTags.get(FileTags.item, of: $0) == nil
         }
     }
 
-    func retry(_ job: Job) {
+    /// Stops a download and keeps what it has, to go on later, also after AnyDrop was closed.
+    func pause(_ job: Job) {
+        job.state = .paused
+        if running?.job === job {
+            running?.task.cancel()
+            Task { await Downloader.cancel(job.id) }
+        }
+        runNext()
+    }
+
+    /// Goes on with a paused or failed download from where it stopped.
+    func resume(_ job: Job) {
         job.state = .waiting
+        runNext()
+    }
+
+    func pauseAll() {
+        for job in jobs where job.state == .waiting || job.state == .downloading { pause(job) }
+    }
+
+    func resumeAll() {
+        for job in jobs where job.state == .paused { resume(job) }
+    }
+
+    /// Takes a paused or failed download off the list, and what it had with it.
+    func remove(_ job: Job) {
+        jobs.removeAll { $0 === job }
+        Downloader.discard(job.id)
         runNext()
     }
 
@@ -99,6 +218,8 @@ final class Store {
         }
         // iOS pauses apps soon after they leave the screen, so the screen stays on while downloading.
         UIApplication.shared.isIdleTimerDisabled = running != nil
+        // The list is still there after AnyDrop was closed.
+        UserDefaults.standard.set(try? JSONEncoder().encode(jobs.map(\.saved)), forKey: "downloads")
     }
 
     private func run(_ job: Job) async {
@@ -106,24 +227,32 @@ final class Store {
         let watcher = Task {
             while !Task.isCancelled {
                 let (bytes, total) = await Downloader.progress(of: job.id)
-                job.bytes = bytes
-                job.total = total
+                // 0 once it has stopped: a paused one keeps showing how far it got.
+                if bytes > 0 {
+                    job.bytes = bytes
+                    job.total = total
+                }
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
+        let cookies = await SignIns.cookieFile()
         do {
-            _ = try await Downloader.download(job.link, job.choice, title: job.title, into: Self.folder, id: job.id) {
+            _ = try await Downloader.download(job.link, job.choice, title: job.title, into: Self.folder, id: job.id,
+                                              item: job.item, cookies: cookies, keepPartial: true) {
                 job.state = .joining
             }
             jobs.removeAll { $0 === job }
             reloadLibrary()
         } catch {
             if Task.isCancelled || (error as? DownloadError)?.cancelled == true {
-                jobs.removeAll { $0 === job }
+                // Paused, and maybe resumed already: it keeps what it has.
+                if job.state != .waiting { job.state = .paused }
             } else {
+                // Retry goes on from what it has too.
                 job.state = .failed(error.localizedDescription)
             }
         }
+        if let cookies { try? FileManager.default.removeItem(at: cookies) }
         watcher.cancel()
         running = nil
         runNext()
@@ -167,13 +296,10 @@ final class Store {
     func saveSound(of video: URL) async throws -> Bool {
         let sound = video.deletingPathExtension().appendingPathExtension("m4a")
         guard !FileManager.default.fileExists(atPath: sound.path) else { return false }
-        guard let export = AVAssetExportSession(asset: AVURLAsset(url: video), presetName: AVAssetExportPresetAppleM4A) else {
-            throw DownloadError(message: String(localized: "Couldn't save the sound."))
-        }
         // Made elsewhere first, so a half-made file never shows in the library.
         let temporary = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("m4a")
+        try await Joiner.sound(of: video, into: temporary)
         do {
-            try await export.export(to: temporary, as: .m4a)
             try FileManager.default.moveItem(at: temporary, to: sound)
         } catch {
             try? FileManager.default.removeItem(at: temporary)

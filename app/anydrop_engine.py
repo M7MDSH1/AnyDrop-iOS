@@ -11,9 +11,9 @@ import os
 import sys
 import traceback
 
-# The best that plays on iPhone without ffmpeg: MP4 picture + M4A sound as two downloads
-# (the app joins them), else one MP4 with both, else whatever there is.
-BEST = '(bv[ext=mp4],ba[ext=m4a])/b[ext=mp4]/b'
+# The best that plays on iPhone without ffmpeg: MP4 picture (H.264 first, which every iPhone
+# plays) + M4A sound as two downloads (the app joins them), else one MP4 with both, else whatever there is.
+BEST = "(bv[ext=mp4][vcodec~='^(avc|h264)'],ba[ext=m4a])/(bv[ext=mp4],ba[ext=m4a])/b[ext=mp4]/b"
 
 _cancelled = set()  # downloads the app has cancelled, by id
 _progress = {}  # the running download's numbers, by id
@@ -40,15 +40,25 @@ class _Log:
         self.lines.append(msg if msg.startswith('ERROR') else f'ERROR: {msg}')
 
 
-def _options(log, **more):
-    return {
+# Sound only for a video picked from a list, without looking it up first: M4A, which iPhone plays,
+# else a video the app takes the sound from.
+SOUND = 'ba[ext=m4a]/ba[ext=mp4]/b[ext=mp4]'
+# The most videos offered from one playlist or post, and from one search, as in the Android app.
+MOST = 200
+SEARCHED = 20
+
+
+def _options(log, args, **more):
+    options = {
         'logger': log,
         'noprogress': True,
-        'noplaylist': True,
-        # shortcut: a playlist, or a post with several videos, gives its first one; offer them all later.
-        'playlist_items': '1',
+        # A video's link that also names its playlist gives the video, unless the playlist was asked for.
+        'noplaylist': not args.get('playlist'),
         **more,
     }
+    if args.get('cookies'):  # the Browser's sign-ins, as a cookies.txt the app wrote
+        options['cookiefile'] = args['cookies']
+    return options
 
 
 def _first(info):
@@ -56,6 +66,25 @@ def _first(info):
     if info and info.get('_type') == 'playlist':
         return next((entry for entry in info.get('entries') or [] if entry), None)
     return info
+
+
+def _entry(entry, item):
+    """One video of a playlist, a post or a search, for the app's list."""
+    pictures = [t for t in entry.get('thumbnails') or [] if t.get('url')]
+    wide = [t for t in pictures if (t.get('width') or 0) >= 300]
+    # Like the Android app: the smallest picture at least 300 wide, else the largest.
+    picture = (min(wide, key=lambda t: t['width']) if wide else pictures[-1])['url'] if pictures else None
+    if not picture and entry.get('ie_key') == 'Youtube' and entry.get('id'):
+        picture = f'https://i.ytimg.com/vi/{entry["id"]}/mqdefault.jpg'
+    return {
+        'title': entry.get('title') or entry.get('id') or '',
+        # Search results and YouTube playlists give each video's own link; a page's videos are its items.
+        'url': entry.get('url') if entry.get('_type') == 'url' else None,
+        'item': item,
+        'duration': entry.get('duration'),
+        'uploader': entry.get('uploader') or entry.get('channel'),
+        'thumbnail': picture or entry.get('thumbnail'),
+    }
 
 
 def _failure(error, log, cancelled=False):
@@ -109,21 +138,57 @@ def _choices(info):
 
 
 def lookup(arg):
-    """{"url"} -> {"ok": true, "title", "thumbnail", "choices": [{"format", "height", "audio", "size"}], "log"}
+    """{"url", "cookies"?} -> {"ok": true, "title", "thumbnail", "uploader", "choices": [{"format", "height",
+    "audio", "size"}], "log"}, or for a playlist or a post with several videos {"ok": true, "title",
+    "entries": [{"title", "url", "item", "duration", "uploader", "thumbnail"}], "log"},
     or {"ok": false, "error", "log"}."""
     log = _Log()
     try:
         import yt_dlp
 
-        with yt_dlp.YoutubeDL(_options(log)) as ydl:
-            info = _first(ydl.extract_info(json.loads(arg)['url'], download=False))
+        args = json.loads(arg)
+        with yt_dlp.YoutubeDL(_options(log, args, extract_flat='in_playlist', playlist_items=f'1-{MOST}')) as ydl:
+            info = ydl.extract_info(args['url'], download=False)
+            if info and info.get('_type') == 'playlist':
+                entries = [entry for entry in info.get('entries') or [] if entry]
+                if len(entries) > 1:
+                    return json.dumps({
+                        'ok': True,
+                        'title': info.get('title') or '',
+                        'entries': [_entry(entry, item) for item, entry in enumerate(entries, start=1)],
+                        'log': log.lines,
+                    })
+                info = entries[0] if entries else None
+                if info and info.get('_type') == 'url':  # listed by its link only: look the video itself up
+                    info = ydl.extract_info(info['url'], download=False)
         if not info:
             raise ValueError('There is nothing to download at this link.')
         return json.dumps({
             'ok': True,
             'title': info.get('title') or info.get('id') or '',
             'thumbnail': info.get('thumbnail'),
+            'uploader': info.get('uploader') or info.get('channel'),
             'choices': _choices(info),
+            'log': log.lines,
+        })
+    except BaseException as e:  # the app shows any failure; nothing may escape into Swift
+        return _failure(e, log)
+
+
+def search(arg):
+    """{"query"} -> {"ok": true, "title", "entries": [...as lookup's...], "log"}: YouTube's first results."""
+    log = _Log()
+    try:
+        import yt_dlp
+
+        args = json.loads(arg)
+        with yt_dlp.YoutubeDL(_options(log, args, extract_flat='in_playlist')) as ydl:
+            info = ydl.extract_info(f'ytsearch{SEARCHED}:{args["query"]}', download=False)
+        entries = [entry for entry in (info or {}).get('entries') or [] if entry]
+        return json.dumps({
+            'ok': True,
+            'title': args['query'],
+            'entries': [_entry(entry, item) for item, entry in enumerate(entries, start=1)],
             'log': log.lines,
         })
     except BaseException as e:  # the app shows any failure; nothing may escape into Swift
@@ -143,9 +208,10 @@ def cancel(arg):
 
 
 def download(arg):
-    """{"id", "url", "outdir", "format", "size"} ->
-    {"ok": true, "title", "files": [{"path", "vcodec", "acodec", "ext"}], "log"}
-    or {"ok": false, "error", "cancelled", "log"}."""
+    """{"id", "url", "outdir", "format", "size", "item"?, "maxheight"?, "cookies"?} ->
+    {"ok": true, "title", "uploader", "page", "files": [{"path", "vcodec", "acodec", "ext"}], "log"}
+    or {"ok": false, "error", "cancelled", "log"}. Run again with the same id, outdir and format, it goes on
+    from where a cancelled run stopped (yt-dlp keeps .part files)."""
     log = _Log()
     job = None
     try:
@@ -168,13 +234,19 @@ def download(arg):
 
         opts = _options(
             log,
-            # A choice that has gone since the lookup falls back to the best there is.
-            format=f'({args["format"]})/{BEST}' if args.get('format') else BEST,
+            args,
+            # Which video of a playlist or post; the first when it's one video.
+            playlist_items=str(args.get('item') or 1),
+            # A choice that has gone since the lookup falls back to the best there is; sound only stays sound.
+            format=args['format'] if args.get('format') == SOUND else
+            f'({args["format"]})/{BEST}' if args.get('format') else BEST,
             outtmpl=os.path.join(args['outdir'], '%(id)s.f%(format_id)s.%(ext)s'),
             progress_hooks=[hook],
             fixup='never',  # fixups need ffmpeg
             updatetime=False,  # the file's date is when it was downloaded
         )
+        if args.get('maxheight'):  # Settings › Maximum quality: the tallest up to it, else the smallest
+            opts['format_sort'] = [f'res:{int(args["maxheight"])}']
         # shortcut: looks the link up again (a few seconds); keeping the lookup would save that.
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = _first(ydl.extract_info(args['url'], download=True))
@@ -185,7 +257,14 @@ def download(arg):
         ]
         if not files:
             raise ValueError('Nothing was downloaded.')
-        return json.dumps({'ok': True, 'title': info.get('title') or '', 'files': files, 'log': log.lines})
+        return json.dumps({
+            'ok': True,
+            'title': info.get('title') or '',
+            'uploader': info.get('uploader') or info.get('channel'),
+            'page': info.get('webpage_url') or args['url'],
+            'files': files,
+            'log': log.lines,
+        })
     except BaseException as e:  # the app shows any failure; nothing may escape into Swift
         return _failure(e, log, cancelled=job in _cancelled)
     finally:

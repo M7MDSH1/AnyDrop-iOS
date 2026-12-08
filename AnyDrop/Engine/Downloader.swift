@@ -42,14 +42,58 @@ struct Choice: Codable, Hashable {
     let size: Int64?
 
     var isAudio: Bool { audio == true }
+
+    /// For a video picked from a list, without its own lookup: the best there is up to [maxHeight]
+    /// (Settings › Maximum quality; 0 is no limit), else the smallest.
+    static func best(upTo maxHeight: Int) -> Choice {
+        Choice(format: "", height: maxHeight > 0 ? maxHeight : nil, audio: nil, size: nil)
+    }
+
+    /// For a video picked from a list: its sound as M4A. The engine's SOUND (app/anydrop_engine.py).
+    static let sound = Choice(format: "ba[ext=m4a]/ba[ext=mp4]/b[ext=mp4]", height: nil, audio: true, size: nil)
 }
 
-/// What a link offers.
+/// One video of a playlist, a post with several, or a search.
+struct Entry: Codable, Hashable, Identifiable {
+    let title: String
+    /// Its own link (search results, YouTube playlists); nil when it is [item] of the link looked up.
+    let url: String?
+    let item: Int
+    let duration: Double?
+    let uploader: String?
+    let thumbnail: String?
+
+    var id: Int { item }
+}
+
+/// What a link offers: qualities to pick from, or for a playlist, a post with several videos or a
+/// search, the videos to pick from.
 struct Found {
     let link: String
     let title: String
     let thumbnail: URL?
+    var uploader: String? = nil
     let choices: [Choice]
+    var entries: [Entry] = []
+    /// YouTube's results for the words in [link].
+    var isSearch = false
+
+    /// A YouTube video's link that also names its playlist (watch?v=…&list=…): the Deck offers the playlist.
+    var inPlaylist: Bool {
+        guard let parts = URLComponents(string: link), let host = parts.host?.lowercased(),
+              parts.queryItems?.contains(where: { $0.name == "list" && $0.value?.isEmpty == false }) == true
+        else { return false }
+        return host == "youtu.be" || (host.hasSuffix("youtube.com") && parts.queryItems?.contains { $0.name == "v" } == true)
+    }
+}
+
+extension Entry {
+    /// "3:25", or "1:02:03" from an hour on.
+    var length: String? {
+        guard let duration, duration > 0 else { return nil }
+        let pattern: Duration.TimeFormatStyle.Pattern = duration >= 3600 ? .hourMinuteSecond : .minuteSecond
+        return Duration.seconds(duration).formatted(.time(pattern: pattern))
+    }
 }
 
 enum Downloader {
@@ -64,7 +108,10 @@ enum Downloader {
         let cancelled: Bool?
         let title: String?
         let thumbnail: String?
+        let uploader: String?
+        let page: String?
         let choices: [Choice]?
+        let entries: [Entry]?
         let files: [File]?
         let log: [String]?
     }
@@ -77,28 +124,77 @@ enum Downloader {
         return reply
     }
 
-    /// Looks [link] up: its title and what can be downloaded from it.
-    static func lookup(_ link: String) async throws -> Found {
-        let data = try await PythonEngine.call("lookup", ["url": link], on: PythonEngine.lookups)
-        let reply = try decode(data)
+    /// Looks [link] up: its title and what can be downloaded from it. [cookies] is the Browser's sign-ins;
+    /// [playlist] lists the playlist a video's link names instead of the video.
+    static func lookup(_ link: String, cookies: URL? = nil, playlist: Bool = false) async throws -> Found {
+        var argument: [String: Any] = ["url": link]
+        if let cookies { argument["cookies"] = cookies.path }
+        if playlist { argument["playlist"] = true }
+        let reply = try decode(try await PythonEngine.call("lookup", argument, on: PythonEngine.lookups))
         return Found(
             link: link, title: reply.title ?? "", thumbnail: reply.thumbnail.flatMap(URL.init(string:)),
-            choices: reply.choices ?? [])
+            uploader: reply.uploader, choices: reply.choices ?? [], entries: reply.entries ?? [])
     }
 
-    /// Downloads [choice] of [link] into [folder] as one file named after [title], and returns that file.
-    /// Picture and sound that come separately are joined into one MP4; [joining] says when that starts.
-    /// [id] lets cancel(_:) stop it, even before it starts.
+    /// YouTube's first videos for [query].
+    static func search(_ query: String) async throws -> Found {
+        let reply = try decode(try await PythonEngine.call("search", ["query": query], on: PythonEngine.lookups))
+        return Found(link: query, title: reply.title ?? query, thumbnail: nil, choices: [], entries: reply.entries ?? [],
+                     isSearch: true)
+    }
+
+    /// Downloads [choice] of [link] (its video [item], when it has several) into [folder] as one file named
+    /// after [title], and returns that file, tagged with where it came from (FileTags). Picture and sound that
+    /// come separately are joined into one MP4; [joining] says when that starts. [id] lets cancel(_:) stop it,
+    /// even before it starts. A stopped or failed download leaves nothing, unless [keepPartial]: then the same
+    /// call with the same [id] goes on from where it stopped, and discard(_:) deletes what it kept.
     static func download(
         _ link: String, _ choice: Choice, title: String, into folder: URL, id: String = UUID().uuidString,
+        item: Int? = nil, cookies: URL? = nil, keepPartial: Bool = false,
         joining: @escaping @MainActor () -> Void = {}
     ) async throws -> URL {
-        let work = FileManager.default.temporaryDirectory.appendingPathComponent("download-\(id)")
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: work) }
+        let work = workFolder(id)
+        do {
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            let output = try await download(link, choice, title: title, into: folder, id: id, item: item,
+                                            cookies: cookies, in: work, joining: joining)
+            try? FileManager.default.removeItem(at: work)
+            return output
+        } catch {
+            if !keepPartial { try? FileManager.default.removeItem(at: work) }
+            throw error
+        }
+    }
 
+    /// Where download [id] keeps its parts until it's done.
+    private static func workFolder(_ id: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("download-\(id)")
+    }
+
+    /// Deletes what download [id] kept, when it won't go on.
+    static func discard(_ id: String) {
+        try? FileManager.default.removeItem(at: workFolder(id))
+    }
+
+    /// Deletes what downloads kept, except those that will go on ([ids]).
+    static func discardAll(but ids: Set<String>) {
+        let temporary = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
+        where name.hasPrefix("download-") && !ids.contains(String(name.dropFirst("download-".count))) {
+            try? FileManager.default.removeItem(at: temporary.appendingPathComponent(name))
+        }
+    }
+
+    private static func download(
+        _ link: String, _ choice: Choice, title: String, into folder: URL, id: String, item: Int?, cookies: URL?,
+        in work: URL, joining: @escaping @MainActor () -> Void
+    ) async throws -> URL {
         var argument: [String: Any] = ["id": id, "url": link, "outdir": work.path, "format": choice.format]
         if let size = choice.size { argument["size"] = size }
+        // A choice with no format of its own is the best up to its height (Choice.best(upTo:)).
+        if choice.format.isEmpty, let height = choice.height { argument["maxheight"] = height }
+        if let item { argument["item"] = item }
+        if let cookies { argument["cookies"] = cookies.path }
         let data = try await PythonEngine.call("download", argument, on: PythonEngine.downloads)
         let reply = try decode(data)
         try Task.checkCancellation()
@@ -107,7 +203,7 @@ enum Downloader {
         for file in files { try refuseMpegTS(file.url) }
         let picture = files.first { $0.acodec == "none" && $0.vcodec != "none" }
         let sound = files.first { $0.vcodec == "none" && $0.acodec != "none" }
-        let result: URL
+        var result: URL
         if let picture, let sound {
             await joining()
             result = work.appendingPathComponent("joined.mp4")
@@ -117,8 +213,18 @@ enum Downloader {
         } else {
             throw DownloadError(message: "Nothing was downloaded.", log: reply.log ?? [])
         }
+        // Sound only, from a video with no sound of its own to download: its sound is taken out of it.
+        if choice.isAudio, result.pathExtension.lowercased() != "m4a" {
+            let only = work.appendingPathComponent("sound.m4a")
+            try await Joiner.sound(of: result, into: only)
+            result = only
+        }
         let output = destination(for: title.isEmpty ? reply.title ?? "" : title, ext: result.pathExtension, in: folder)
         try FileManager.default.moveItem(at: result, to: output)
+        FileTags.set(FileTags.source, link, on: output)
+        FileTags.set(FileTags.item, item.map(String.init), on: output)
+        FileTags.set(FileTags.page, reply.page, on: output)
+        FileTags.set(FileTags.creator, reply.uploader, on: output)
         return output
     }
 

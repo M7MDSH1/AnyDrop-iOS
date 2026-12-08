@@ -3,16 +3,35 @@
 "Deck" = "الديك";
 "Library" = "المكتبة";
 
-"Paste a link…" = "الصق رابطًا…";
+"Paste a link, or search YouTube…" = "الصق رابطًا، أو ابحث في يوتيوب…";
 "Clear" = "مسح";
-"Paste a link" = "الصق رابطًا";
-"Or share a link to AnyDrop from any app." = "أو شارك رابطًا مع AnyDrop من أي تطبيق.";
+"Paste a link, or type a name" = "الصق رابطًا، أو اكتب اسمًا";
+"A name searches YouTube. Or share a link to AnyDrop from any app." = "الاسم يبحث في يوتيوب. أو شارك رابطًا مع AnyDrop من أي تطبيق.";
+"Searching YouTube…" = "جارٍ البحث في يوتيوب…";
+"No YouTube results for “%@”." = "لا توجد نتائج على يوتيوب لـ «%@».";
 "Fetching…" = "جارٍ الجلب…";
 "Retry" = "إعادة المحاولة";
 "Quality" = "اختر الجودة";
 "Sound only" = "صوت فقط";
 "Best available" = "الأفضل المتاح";
 "Download" = "تنزيل";
+"YouTube results, %lld videos" = "نتائج يوتيوب · %lld";
+"Playlist, %lld videos" = "قائمة التشغيل · %lld";
+"%lld items" = "%lld عناصر";
+"Pick the ones to download, as video or as sound only." = "اختر ما تريد تنزيله، كفيديو أو كصوت فقط.";
+"Pick the videos to download, or download them all." = "اختر الفيديوهات التي تريد تنزيلها، أو نزّلها كلها.";
+"Download as" = "نوع التنزيل";
+"Video" = "فيديو";
+"Select all" = "تحديد الكل";
+"Clear all" = "إلغاء التحديد";
+"Download (%lld)" = "تنزيل (%lld)";
+"This video is part of a playlist." = "هذا الفيديو جزء من قائمة تشغيل.";
+"Get the whole playlist" = "عرض القائمة كاملة";
+"Already downloaded" = "تم تنزيله مسبقًا";
+"“%@” is already downloaded. Replace the old one, download it again as a new file, or cancel?" = "«%@» تم تنزيله من قبل. استبدال القديم، أم تنزيله من جديد كملف جديد، أم إلغاء؟";
+"“%@” is already downloaded %lld times. Replace the oldest copy, download it again as a new file, or cancel?" = "«%@» تم تنزيله %lld مرات. استبدال أقدم نسخة، أم تنزيله من جديد كملف جديد، أم إلغاء؟";
+"Replace" = "استبدال";
+"Download anyway" = "تنزيل على أي حال";
 
 "Browser" = "المتصفح";
 "Search or type a link" = "ابحث أو اكتب رابطًا";
@@ -29,6 +48,10 @@
 "Waiting…" = "في الانتظار…";
 "Downloading… %@" = "جارٍ التنزيل… %@";
 "Joining video and sound…" = "جارٍ دمج الفيديو والصوت…";
+"Pause all" = "إيقاف الكل";
+"Resume all" = "استئناف الكل";
+"Resume" = "استئناف";
+"Remove from list" = "إزالة من القائمة";
 "This video comes as MPEG-TS, which AnyDrop can't convert on iPhone yet." = "هذا الفيديو بصيغة MPEG-TS، ولا يستطيع AnyDrop تحويلها على الآيفون بعد.";
 
 "Your tape collection is empty.\nDownload something to get started!" = "مجموعتك فارغة.\nنزّل شيئًا لتبدأ!";
@@ -59,6 +82,9 @@
 "Saved to" = "محفوظ في";
 "Unknown" = "غير معروف";
 "Files app › AnyDrop" = "تطبيق الملفات › AnyDrop";
+"Creator" = "المنشئ";
+"Source" = "المصدر";
+"Open original ↗" = "فتح الأصل ↗";
 "Type a name for the file." = "اكتب اسمًا للملف.";
 "A file with that name already exists." = "يوجد ملف بهذا الاسم بالفعل.";
 "Couldn't rename this file." = "تعذّرت إعادة تسمية هذا الملف.";
@@ -97,6 +123,12 @@
 "Storage" = "التخزين";
 "Downloads are in the Files app, under On My iPhone › AnyDrop." = "التنزيلات في تطبيق الملفات، داخل مجلد AnyDrop على جهازك.";
 "Block ads" = "حظر الإعلانات";
+"Signed-in sites" = "المواقع المسجَّل دخولك فيها";
+"Not signed in to any site." = "لم تسجّل الدخول إلى أي موقع.";
+"To download videos only signed-in people can see, sign in to the site in the Browser. Public posts need no sign-in." = "لتنزيل الفيديوهات التي لا يراها إلا المسجَّلون، سجّل الدخول إلى الموقع في المتصفح. المنشورات العامة لا تحتاج تسجيل دخول.";
+"Sign out" = "تسجيل الخروج";
+"Sign out of %@?" = "تسجيل الخروج من %@؟";
+"You'll be signed out of your %@ account in AnyDrop." = "سيتم تسجيل خروجك من حسابك في %@ داخل AnyDrop.";
 "App" = "التطبيق";
 "Appearance" = "المظهر";
 "System" = "النظام";

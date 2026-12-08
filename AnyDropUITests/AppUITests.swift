@@ -148,8 +148,46 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Nothing matches “zzz”"].waitForExistence(timeout: 10), "search didn't filter")
     }
 
-    /// A slow download shows how far it has got, and Cancel stops it.
-    func testProgressAndCancel() throws {
+    /// The same video again asks first: Download anyway adds a copy, Replace swaps the oldest one.
+    func testDownloadingAVideoAgainAsksFirst() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let link = "\(base)/again.html"
+        let copies = app.buttons.matching(
+            NSPredicate(format: "identifier == 'library.item' AND label BEGINSWITH 'AnyDrop again page'"))
+        let asking = app.alerts["Already downloaded"]
+
+        type(app, link)
+        waitForChoices(app)
+        download(app, choice: 0)
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(copies.firstMatch.waitForExistence(timeout: 120), "never reached the library")
+
+        app.tabBars.buttons["Deck"].tap()
+        type(app, link)
+        waitForChoices(app)
+        download(app, choice: 0)
+        XCTAssertTrue(asking.waitForExistence(timeout: 10), "it didn't ask")
+        keepScreenshot(app, "16-already-downloaded")
+        asking.buttons["Download anyway"].tap()
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(wait(for: copies, count: 2, timeout: 120), "no second copy")
+
+        app.tabBars.buttons["Deck"].tap()
+        type(app, link)
+        waitForChoices(app)
+        download(app, choice: 0)
+        XCTAssertTrue(asking.waitForExistence(timeout: 10), "it didn't ask again")
+        XCTAssertTrue(asking.staticTexts.matching(NSPredicate(format: "label CONTAINS '2 times'")).firstMatch.exists,
+                      "it didn't count the copies")
+        asking.buttons["Replace"].tap()
+        XCTAssertTrue(app.buttons["Pause"].waitForNonExistence(timeout: 120), "the download didn't finish")
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(wait(for: copies, count: 2, timeout: 10), "Replace didn't swap the oldest copy: \(copies.count)")
+    }
+
+    /// A slow download shows how far it has got; Pause keeps it, also when AnyDrop is closed; Resume finishes it.
+    func testPauseAndResume() throws {
         let app = XCUIApplication()
         app.launch()
         type(app, "\(base)/slow/progressive.mp4")
@@ -159,9 +197,32 @@ final class AppUITests: XCTestCase {
         let bar = app.progressIndicators.firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 30), "no progress shown")
         keepScreenshot(app, "5-downloading")
-        app.buttons["Cancel"].tap()
-        XCTAssertTrue(bar.waitForNonExistence(timeout: 20), "the download didn't stop")
-        keepScreenshot(app, "6-cancelled")
+        app.buttons["Pause"].tap()
+        let resume = app.buttons["Resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 20), "it didn't pause")
+        keepScreenshot(app, "6-paused")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(resume.waitForExistence(timeout: 30), "the paused download was gone after AnyDrop was closed")
+        resume.tap()
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(libraryItem(app, "progressive").waitForExistence(timeout: 120), "it never finished")
+    }
+
+    /// A page with two videos lists both, picked already; Download gets them both.
+    func testPickVideosFromAPost() throws {
+        let app = XCUIApplication()
+        app.launch()
+        type(app, "\(base)/two.html")
+        let error = app.staticTexts["deck.error"]
+        XCTAssertTrue(app.buttons["entry.2"].waitForExistence(timeout: 60), error.exists ? error.label : "no list")
+        keepScreenshot(app, "15-post-videos")
+        app.buttons["deck.download"].tap()
+        app.tabBars.buttons["Library"].tap()
+        let both = app.buttons.matching(
+            NSPredicate(format: "identifier == 'library.item' AND label BEGINSWITH 'AnyDrop two videos'"))
+        XCTAssertTrue(wait(for: both, count: 2, timeout: 120), "not both in the library")
     }
 
     /// Settings has the Android app's options and says which version this is.
@@ -179,6 +240,42 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(version.waitForExistence(timeout: 10), "no version")
         XCTAssertTrue(version.label.hasPrefix("AnyDrop v0."), version.label)
         keepScreenshot(app, "14-about")
+    }
+
+    /// Signed in to a site in the Browser, its members-only videos download; Settings signs out of it.
+    func testSignInThenDownloadAMembersOnlyVideo() throws {
+        let app = XCUIApplication()
+        app.launch()
+        browse(app, to: "\(base)/login")
+        XCTAssertTrue(app.webViews.staticTexts["Signed in"].waitForExistence(timeout: 60), "the sign-in page didn't open")
+
+        app.tabBars.buttons["Deck"].tap()
+        type(app, "\(base)/private/members.html")
+        waitForChoices(app)
+        download(app, choice: 0)
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(libraryItem(app, "AnyDrop members page").waitForExistence(timeout: 120), "never reached the library")
+
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["Signed-in sites"].tap()
+        // A to Z, so the test server's 127.0.0.1 comes first.
+        let signOut = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'signin.out.'"))
+        XCTAssertTrue(signOut.firstMatch.waitForExistence(timeout: 10), "no signed-in sites")
+        keepScreenshot(app, "17-signed-in-sites")
+        let sites = signOut.count
+        signOut.firstMatch.tap()
+        app.alerts.buttons["Sign out"].tap()
+        XCTAssertTrue(wait(for: signOut, count: sites - 1, timeout: 10), "still signed in")
+
+        app.tabBars.buttons["Deck"].tap()
+        type(app, "\(base)/private/members.html")
+        XCTAssertTrue(app.staticTexts["deck.error"].waitForExistence(timeout: 60), "the video still downloads")
+    }
+
+    /// Waits until [query] finds [count] elements.
+    private func wait(for query: XCUIElementQuery, count: Int, timeout: TimeInterval) -> Bool {
+        let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == \(count)"), object: query)
+        return XCTWaiter.wait(for: [counted], timeout: timeout) == .completed
     }
 
     private func type(_ app: XCUIApplication, _ link: String) {

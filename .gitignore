@@ -10,3 +10,5 @@
 /out/
 xcuserdata/
 .DS_Store
+# Python bytecode from running the engine or the test server on a PC
+__pycache__/

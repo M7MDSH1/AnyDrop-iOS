@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Paste, type or share a link, pick a quality, and watch it download.
+/// Paste, type or share a link, or type a name to search YouTube; pick a quality or the videos; watch them
+/// download.
 struct DeckView: View {
     @Environment(Store.self) private var store
 
@@ -10,12 +11,7 @@ struct DeckView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     linkField
                     lookupView
-                    if !store.jobs.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Downloads").font(.title3.weight(.bold))
-                            ForEach(store.jobs) { JobCard(job: $0) }
-                        }
-                    }
+                    if !store.jobs.isEmpty { downloads }
                 }
                 .padding(16)
             }
@@ -25,19 +21,35 @@ struct DeckView: View {
             .navigationTitle(Text(verbatim: "AnyDrop"))
             // A tap when a download lands in the library.
             .sensoryFeedback(trigger: store.library.count) { old, new in new > old ? .success : nil }
+            .alert("Already downloaded", isPresented: asking, presenting: store.duplicate) { duplicate in
+                Button("Replace") { store.replace(duplicate) }
+                Button("Download anyway") { store.downloadAgain(duplicate) }
+                Button("Cancel", role: .cancel) {}
+            } message: { duplicate in
+                if duplicate.copies.count == 1 {
+                    Text("“\(duplicate.found.title)” is already downloaded. Replace the old one, download it again as a new file, or cancel?")
+                } else {
+                    Text("“\(duplicate.found.title)” is already downloaded \(duplicate.copies.count) times. Replace the oldest copy, download it again as a new file, or cancel?")
+                }
+            }
         }
+    }
+
+    /// The "Already downloaded" question is up while there is a duplicate.
+    private var asking: Binding<Bool> {
+        Binding(get: { store.duplicate != nil }, set: { if !$0 { store.duplicate = nil } })
     }
 
     /// The link pill: what was pasted or typed, and the system's Paste button.
     private var linkField: some View {
         @Bindable var store = store
         return HStack(spacing: 10) {
-            Image(systemName: "link")
+            Image(systemName: Store.isSearch(store.link) ? "magnifyingglass" : "link")
                 .foregroundStyle(.faint)
                 .accessibilityHidden(true)
-            TextField("Paste a link…", text: $store.link)
-                .keyboardType(.URL)
-                .textContentType(.URL)
+            TextField("Paste a link, or search YouTube…", text: $store.link)
+                // Safari's keyboard: a space bar for names, and "." for links.
+                .keyboardType(.webSearch)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.go)
@@ -71,8 +83,8 @@ struct DeckView: View {
             if store.jobs.isEmpty {
                 VStack(spacing: 12) {
                     AppMark()
-                    Text("Paste a link").font(.title3.weight(.semibold))
-                    Text("Or share a link to AnyDrop from any app.")
+                    Text("Paste a link, or type a name").font(.title3.weight(.semibold))
+                    Text("A name searches YouTube. Or share a link to AnyDrop from any app.")
                         .font(.subheadline)
                         .foregroundStyle(.muted)
                         .multilineTextAlignment(.center)
@@ -80,10 +92,17 @@ struct DeckView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 72)
             }
-        case .looking:
+        case .looking(let text):
             HStack(spacing: 12) {
                 ProgressView()
-                Text("Fetching…").foregroundStyle(.muted)
+                Group {
+                    if Store.isSearch(text) {
+                        Text("Searching YouTube…")
+                    } else {
+                        Text("Fetching…")
+                    }
+                }
+                .foregroundStyle(.muted)
             }
             .card()
         case .failed(let link, let message):
@@ -102,9 +121,32 @@ struct DeckView: View {
             }
             .card()
         case .found(let found):
-            ChoicesCard(found: found)
-                // A new link starts again from its first choice.
-                .id(found.link)
+            // A new link starts again from its first choice, or with its own picks.
+            if found.entries.isEmpty {
+                ChoicesCard(found: found)
+                    .id(found.link)
+            } else {
+                EntriesCard(found: found)
+                    .id(found.link)
+            }
+        }
+    }
+
+    /// The downloads, with Pause all or Resume all when there are several.
+    private var downloads: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Downloads").font(.title3.weight(.bold))
+                Spacer(minLength: 8)
+                if store.jobs.filter({ $0.state == .waiting || $0.state == .downloading }).count > 1 {
+                    Button("Pause all") { store.pauseAll() }
+                        .buttonStyle(.pill(.tonal, small: true))
+                } else if store.jobs.filter({ $0.state == .paused }).count > 1 {
+                    Button("Resume all") { store.resumeAll() }
+                        .buttonStyle(.pill(.tonal, small: true))
+                }
+            }
+            ForEach(store.jobs) { JobCard(job: $0) }
         }
     }
 }
@@ -136,6 +178,15 @@ private struct ChoicesCard: View {
                 .accessibilityHidden(true)
                 Text(found.title).font(.headline).lineLimit(3)
             }
+            if found.inPlaylist {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("This video is part of a playlist.")
+                        .font(.subheadline)
+                        .foregroundStyle(.muted)
+                    Button("Get the whole playlist") { store.look(found.link, playlist: true) }
+                        .buttonStyle(.pill(.tonal, small: true))
+                }
+            }
             Text("Quality").sectionLabel()
             VStack(spacing: 8) {
                 ForEach(Array(found.choices.enumerated()), id: \.offset) { index, choice in
@@ -161,6 +212,144 @@ private struct ChoicesCard: View {
         }
         .card()
         .sensoryFeedback(.selection, trigger: picked)
+    }
+}
+
+/// The videos of a playlist, a post or a search: pick some, as videos or as sound only, and download them.
+private struct EntriesCard: View {
+    @Environment(Store.self) private var store
+    let found: Found
+    @State private var picked: Set<Int>
+    @State private var sound = false
+
+    init(found: Found) {
+        self.found = found
+        // As in the Android app: a search starts with none picked, a playlist or a post with all.
+        _picked = State(initialValue: found.isSearch ? [] : Set(found.entries.map(\.id)))
+    }
+
+    /// A YouTube playlist gives each video's own link; a post's videos are its items.
+    private var isPlaylist: Bool { !found.isSearch && found.entries.contains { $0.url != nil } }
+    private var allPicked: Bool { picked.count == found.entries.count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Group {
+                    if found.isSearch {
+                        Text("YouTube results, \(found.entries.count) videos")
+                    } else if isPlaylist {
+                        Text("Playlist, \(found.entries.count) videos")
+                    } else {
+                        Text("\(found.entries.count) items")
+                    }
+                }
+                .font(.headline)
+                Group {
+                    if isPlaylist {
+                        Text("Pick the videos to download, or download them all.")
+                    } else {
+                        Text("Pick the ones to download, as video or as sound only.")
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.muted)
+            }
+            Picker("Download as", selection: $sound) {
+                Text("Video").tag(false)
+                Text("Sound only").tag(true)
+            }
+            .pickerStyle(.segmented)
+            HStack {
+                Spacer()
+                Button {
+                    picked = allPicked ? [] : Set(found.entries.map(\.id))
+                } label: {
+                    if allPicked {
+                        Text("Clear all")
+                    } else {
+                        Text("Select all")
+                    }
+                }
+                .buttonStyle(.pill(.tonal, small: true))
+            }
+            LazyVStack(spacing: 8) {
+                ForEach(found.entries) { entry in
+                    Button {
+                        if picked.contains(entry.id) {
+                            picked.remove(entry.id)
+                        } else {
+                            picked.insert(entry.id)
+                        }
+                    } label: {
+                        EntryRow(entry: entry, picked: picked.contains(entry.id))
+                    }
+                    .buttonStyle(ChoiceStyle(picked: picked.contains(entry.id)))
+                    .accessibilityAddTraits(picked.contains(entry.id) ? .isSelected : [])
+                    .accessibilityIdentifier("entry.\(entry.item)")
+                }
+            }
+            Button {
+                store.download(found.entries.filter { picked.contains($0.id) }, of: found, sound: sound)
+            } label: {
+                Label("Download (\(picked.count))", systemImage: "arrow.down.to.line")
+            }
+            .buttonStyle(.pill())
+            .disabled(picked.isEmpty)
+            .accessibilityIdentifier("deck.download")
+        }
+        .card()
+        .sensoryFeedback(.selection, trigger: picked)
+    }
+}
+
+/// One video of a list: its picture and length, its title and who made it, and a check mark.
+private struct EntryRow: View {
+    let entry: Entry
+    let picked: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: entry.thumbnail.flatMap(URL.init(string:))) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Color.field.overlay {
+                    Image(systemName: "film").foregroundStyle(.faint)
+                }
+            }
+            .frame(width: 96, height: 54)
+            .clipShape(.rect(cornerRadius: 10))
+            .overlay(alignment: .bottomTrailing) {
+                if let length = entry.length {
+                    Text(length)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.black.opacity(0.7), in: .rect(cornerRadius: 4))
+                        .padding(4)
+                }
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let uploader = entry.uploader, !uploader.isEmpty {
+                    Text(uploader)
+                        .font(.caption)
+                        .foregroundStyle(.muted)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                .font(.title3)
+                .foregroundStyle(picked ? Color.tangerine : Color.faint)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 6)
     }
 }
 
@@ -204,7 +393,7 @@ private struct ChoiceStyle: ButtonStyle {
     }
 }
 
-/// One download on the Deck: how far it has got, or why it failed.
+/// One download on the Deck: how far it has got, Pause, and Resume, Retry or Remove when it has stopped.
 struct JobCard: View {
     @Environment(Store.self) private var store
     let job: Job
@@ -225,34 +414,46 @@ struct JobCard: View {
                         .foregroundStyle(failed ? Color.statusRed : Color.muted)
                 }
                 Spacer(minLength: 0)
-                Button {
-                    store.cancel(job)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.bold))
-                        .frame(width: 30, height: 30)
-                        .background(.field, in: .circle)
+                switch job.state {
+                case .waiting, .downloading:
+                    iconButton("Pause", "pause.fill") { store.pause(job) }
+                case .paused, .failed:
+                    iconButton("Remove from list", "xmark") { store.remove(job) }
+                case .joining:
+                    EmptyView()
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.muted)
-                .accessibilityLabel("Cancel")
             }
-            if job.state == .downloading, let total = job.total, total > 0 {
+            if job.state == .downloading || job.state == .paused, let total = job.total, total > 0 {
                 let done = Double(min(job.bytes, total)) / Double(total)
                 HStack(spacing: 10) {
                     ProgressView(value: done)
-                        .tint(Color.tangerine)
+                        .tint(job.state == .paused ? Color.faint : Color.tangerine)
                     Text(done, format: .percent.precision(.fractionLength(0)))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.muted)
                 }
             }
-            if failed {
-                Button("Retry") { store.retry(job) }
+            if job.state == .paused {
+                Button("Resume") { store.resume(job) }
+                    .buttonStyle(.pill(.tonal, small: true))
+            } else if failed {
+                Button("Retry") { store.resume(job) }
                     .buttonStyle(.pill(.tonal, small: true))
             }
         }
         .card(padding: 14)
+    }
+
+    private func iconButton(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.bold))
+                .frame(width: 30, height: 30)
+                .background(.field, in: .circle)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.muted)
+        .accessibilityLabel(Text(title))
     }
 
     private var failed: Bool {
@@ -265,6 +466,7 @@ struct JobCard: View {
         case .waiting: String(localized: "Waiting…")
         case .downloading: String(localized: "Downloading… \(job.bytes.formatted(.byteCount(style: .file)))")
         case .joining: String(localized: "Joining video and sound…")
+        case .paused: String(localized: "Paused")
         case .failed(let message): message
         }
     }

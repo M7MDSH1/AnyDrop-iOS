@@ -214,11 +214,16 @@ private struct LibraryCard<Actions: View>: View {
     }
 }
 
-/// A file's title, length and size, and where it is.
+/// A file's title, length and size, where it is, and for a download who made it and where it came from.
 private struct InfoSheet: View {
     let file: URL
     @Environment(\.dismiss) private var dismiss
     @State private var info = MediaInfo()
+
+    /// The video's own page, else the link it was downloaded from.
+    private var source: URL? {
+        (FileTags.get(FileTags.page, of: file) ?? FileTags.get(FileTags.source, of: file)).flatMap(URL.init(string:))
+    }
 
     var body: some View {
         NavigationStack {
@@ -227,6 +232,14 @@ private struct InfoSheet: View {
                 LabeledContent("Length", value: info.length ?? String(localized: "Unknown"))
                 LabeledContent("Size", value: info.size ?? "")
                 LabeledContent("Saved to", value: String(localized: "Files app › AnyDrop"))
+                if let creator = FileTags.get(FileTags.creator, of: file) {
+                    LabeledContent("Creator", value: creator)
+                }
+                if let source {
+                    LabeledContent("Source") {
+                        Link("Open original ↗", destination: source)
+                    }
+                }
             }
             .navigationTitle("Info")
             .navigationBarTitleDisplayMode(.inline)
@@ -236,7 +249,7 @@ private struct InfoSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .task { info = await MediaInfo(file) }
     }
 }
