@@ -9,6 +9,21 @@ final class AppUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testDirectSubtitleFromDeckReachesLibrary() throws {
+        guard let https = ProcessInfo.processInfo.environment["FIXTURE_HTTPS_BASE"] else {
+            throw XCTSkip("FIXTURE_HTTPS_BASE is unset")
+        }
+        let app = XCUIApplication()
+        app.launch()
+        type(app, "\(https)/background.srt")
+        waitForChoices(app)
+        download(app, choice: 0)
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(libraryItem(app, "background").waitForExistence(timeout: 90))
+        app.tabBars.buttons["Audio"].tap()
+        XCTAssertFalse(app.staticTexts["background"].exists)
+    }
+
     /// A link from another app or a Shortcut (anydrop://add?url=…), in Arabic.
     func testArabicAndALinkFromAnotherApp() throws {
         let app = XCUIApplication()

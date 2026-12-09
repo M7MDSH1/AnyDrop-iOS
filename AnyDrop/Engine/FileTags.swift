@@ -127,6 +127,15 @@ enum SignIns {
         await read().flatMap(cookieFile(for:))
     }
 
+    /// Known Browser sign-ins use yt-dlp's cookie jar, including when the resource has a file extension.
+    @MainActor static func hasKnownCookies(for url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return known?.contains { cookie in
+            let domain = domain(of: cookie).lowercased()
+            return host == domain || (cookie.domain.hasPrefix(".") && host.hasSuffix("." + domain))
+        } == true
+    }
+
     /// [cookies] as a cookies.txt for yt-dlp, or nil when there are none. The caller deletes it.
     static func cookieFile(for cookies: [HTTPCookie]) -> URL? {
         guard !cookies.isEmpty else { return nil }

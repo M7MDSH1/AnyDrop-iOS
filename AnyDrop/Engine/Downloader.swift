@@ -181,6 +181,10 @@ enum Downloader {
         FileManager.default.temporaryDirectory.appendingPathComponent("download-\(id)")
     }
 
+    static func hasWork(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: workFolder(id).path)
+    }
+
     /// Deletes what download [id] kept, when it won't go on.
     static func discard(_ id: String) {
         try? FileManager.default.removeItem(at: workFolder(id))

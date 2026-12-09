@@ -4,7 +4,8 @@ import UIKit
 
 @main
 struct AnyDropApp: App {
-    @State private var store = Store()
+    @UIApplicationDelegateAdaptor(AnyDropAppDelegate.self) private var appDelegate
+    @State private var store = Store.shared
     @State private var browser = Browser()
     @State private var jukebox = Jukebox()
     @State private var updates = Updates()
@@ -55,9 +56,20 @@ struct AnyDropApp: App {
             }
             .onOpenURL { store.open($0) }
             .onChange(of: phase, initial: true) {
-                if phase == .active { store.reloadLibrary() }
+                store.setActive(phase == .active)
             }
             .onChange(of: store.library) { jukebox.keep(store.library) }
         }
+    }
+}
+
+final class AnyDropAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == BackgroundDownloader.identifier else {
+            completionHandler()
+            return
+        }
+        Store.shared.handleBackgroundEvents(completion: completionHandler)
     }
 }

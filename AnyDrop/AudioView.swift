@@ -28,7 +28,7 @@ struct AudioView: View {
     @State private var deletingSong: URL?
     @State private var notice: String?
 
-    private var allSongs: [URL] { store.library.filter { !isVideo($0) } }
+    private var allSongs: [URL] { store.library.filter { !isVideo($0) && !isFileOnlyDownload($0) } }
 
     private var songs: [URL] { allSongs.filter(matches) }
 

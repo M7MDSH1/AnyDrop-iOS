@@ -24,7 +24,7 @@ struct LibraryView: View {
 
     private var files: [URL] {
         store.library.filter { file in
-            (filter == .all || (filter == .videos) == isVideo(file))
+            (filter == .all || (!isFileOnlyDownload(file) && (filter == .videos) == isVideo(file)))
                 && (query.isEmpty || title(of: file).localizedStandardContains(query))
         }
     }
@@ -123,7 +123,7 @@ struct LibraryView: View {
 
     /// In each card's ⋯ menu, and on a long press.
     @ViewBuilder private func actions(for file: URL) -> some View {
-        if isVideo(file) {
+        if isVideo(file), !isFileOnlyDownload(file) {
             Button("Save to Photos", systemImage: "photo.on.rectangle") {
                 Task { await saveToPhotos(file) }
             }
@@ -193,23 +193,12 @@ private struct LibraryCard<Actions: View>: View {
     private var name: String { file.deletingPathExtension().lastPathComponent }
 
     var body: some View {
-        Button(action: play) {
-            VStack(alignment: .leading, spacing: 8) {
-                Thumbnail(file: file, length: info.length)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(info.details)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.muted)
-                        .lineLimit(1)
-                }
-                .padding(.trailing, 28)
+        Group {
+            if isFileOnlyDownload(file) {
+                ShareLink(item: file) { card }
+            } else {
+                Button(action: play) { card }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         // The UI tests find a file by its name at the start of the label.
@@ -231,6 +220,25 @@ private struct LibraryCard<Actions: View>: View {
         }
         .contextMenu { actions }
         .task(id: file) { info = await MediaInfo(file) }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Thumbnail(file: file, length: info.length)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(info.details)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.muted)
+                    .lineLimit(1)
+            }
+            .padding(.trailing, 28)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
     }
 }
 
@@ -283,6 +291,12 @@ struct MediaInfo {
     init() {}
 
     init(_ file: URL) async {
+        let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        size = Int64(bytes).formatted(.byteCount(style: .file))
+        if isFileOnlyDownload(file) {
+            details = "\(file.pathExtension.uppercased()) · \(size ?? "")"
+            return
+        }
         let asset = AVURLAsset(url: file)
         var parts: [String] = []
         if let size = try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize) {
@@ -290,8 +304,6 @@ struct MediaInfo {
         } else if !isVideo(file) {
             parts.append(String(localized: "Sound only"))
         }
-        let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        size = Int64(bytes).formatted(.byteCount(style: .file))
         parts.append(size ?? "")
         details = parts.joined(separator: " · ")
         if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
@@ -303,6 +315,11 @@ struct MediaInfo {
 
 func isVideo(_ file: URL) -> Bool {
     UTType(filenameExtension: file.pathExtension)?.conforms(to: .movie) == true
+}
+
+func isFileOnlyDownload(_ file: URL) -> Bool {
+    let ext = file.pathExtension.lowercased()
+    return ext == "srt" || (ext == "mkv" && FileTags.get(BackgroundDownloader.jobTag, of: file) != nil)
 }
 
 /// The file being played (fullScreenCover needs something Identifiable).
@@ -331,7 +348,7 @@ struct Thumbnail: View {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    Image(systemName: isVideo(file) ? "film" : "music.note")
+                    Image(systemName: isFileOnlyDownload(file) ? "doc" : isVideo(file) ? "film" : "music.note")
                         .font(.title2)
                         .foregroundStyle(.faint)
                 }
