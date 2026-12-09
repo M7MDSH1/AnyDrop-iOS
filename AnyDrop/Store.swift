@@ -60,6 +60,8 @@ final class Job: Identifiable {
 /// The app's state: the Deck's link and what it offers, the downloads, and the library.
 @MainActor @Observable
 final class Store {
+    static let shared = Store(backgroundDownloads: BackgroundDownloader())
+
     enum Screen: Hashable { case deck, browser, library, audio, settings }
 
     enum Lookup {
@@ -94,15 +96,28 @@ final class Store {
     /// The Audio tab's playlists, in the order they were made.
     private(set) var playlists: [Playlist] = []
     @ObservationIgnored private var running: (job: Job, task: Task<Void, Never>)?
+    @ObservationIgnored private let backgroundDownloads: BackgroundDownloader?
+    @ObservationIgnored private var native: (job: Job, task: URLSessionDownloadTask, pausing: Bool)?
+    @ObservationIgnored private var restoring = false
+    @ObservationIgnored private var active = false
 
-    init() {
-        // Downloads that hadn't finished when AnyDrop was closed wait, paused, with what they had.
+    init(backgroundDownloads: BackgroundDownloader? = nil) {
+        self.backgroundDownloads = backgroundDownloads
+        // Restore the queue first, so callbacks from an earlier process have jobs to match.
         let saved = UserDefaults.standard.data(forKey: "downloads")
             .flatMap { try? JSONDecoder().decode([Job.Saved].self, from: $0) } ?? []
         jobs = saved.map { Job($0) }
         Downloader.discardAll(but: Set(saved.map(\.id)))
         playlists = UserDefaults.standard.data(forKey: "playlists")
             .flatMap { try? JSONDecoder().decode([Playlist].self, from: $0) } ?? []
+        if let backgroundDownloads {
+            restoring = true
+            reloadLibrary()
+            let completed = Set(library.compactMap { FileTags.get(BackgroundDownloader.jobTag, of: $0) })
+            jobs.removeAll { completed.contains($0.id) }
+            backgroundDownloads.receive = { [weak self] task, event in self?.receive(task, event: event) }
+            Task { await restoreBackgroundDownloads(backgroundDownloads) }
+        }
     }
 
     /// The Android app's rule: words search YouTube; a link, a magnet or a host name ("example.org",
@@ -133,6 +148,11 @@ final class Store {
                     result = found.entries.isEmpty
                         ? .failed(link: link, message: String(localized: "No YouTube results for “\(link)”."))
                         : .found(found)
+                } else if self.backgroundDownloads != nil, let url = BackgroundDownloader.directURL(link),
+                          url.pathExtension.lowercased() == "srt" {
+                    // A standalone subtitle is a file, rather than a video with selectable tracks.
+                    result = .found(Found(link: link, title: url.deletingPathExtension().lastPathComponent,
+                                          thumbnail: nil, choices: [.best(upTo: 0)]))
                 } else {
                     // The Browser's sign-ins, for sites that only show a video to signed-in people.
                     let cookies = await SignIns.cookieFile()
@@ -140,7 +160,13 @@ final class Store {
                     result = .found(try await Downloader.lookup(link, cookies: cookies, playlist: playlist))
                 }
             } catch {
-                result = .failed(link: link, message: error.localizedDescription)
+                if !searching, self.backgroundDownloads != nil, let url = BackgroundDownloader.directURL(link) {
+                    // Some file servers allow a GET even when yt-dlp's probe fails.
+                    result = .found(Found(link: link, title: url.deletingPathExtension().lastPathComponent,
+                                          thumbnail: nil, choices: [.best(upTo: 0)]))
+                } else {
+                    result = .failed(link: link, message: error.localizedDescription)
+                }
             }
             // Unless another link was asked for meanwhile.
             if case .looking(link) = self.lookup { self.lookup = result }
@@ -211,7 +237,16 @@ final class Store {
     /// Stops a download and keeps what it has, to go on later, also after AnyDrop was closed.
     func pause(_ job: Job) {
         job.state = .paused
-        if running?.job === job {
+        if let transfer = native, transfer.job === job, !transfer.pausing {
+            native?.pausing = true
+            Task {
+                let data = await transfer.task.cancelByProducingResumeData()
+                guard native?.task.taskIdentifier == transfer.task.taskIdentifier else { return }
+                if jobs.contains(where: { $0 === job }) { backgroundDownloads?.keepResumeData(data, for: job.id) }
+                native = nil
+                runNext()
+            }
+        } else if running?.job === job {
             running?.task.cancel()
             Task { await Downloader.cancel(job.id) }
         }
@@ -236,17 +271,112 @@ final class Store {
     func remove(_ job: Job) {
         jobs.removeAll { $0 === job }
         Downloader.discard(job.id)
+        backgroundDownloads?.discard(job.id)
         runNext()
     }
 
     private func runNext() {
-        if running == nil, let job = jobs.first(where: { $0.state == .waiting }) {
-            running = (job, Task { await run(job) })
-        }
-        // iOS pauses apps soon after they leave the screen, so the screen stays on while downloading.
-        UIApplication.shared.isIdleTimerDisabled = running != nil
-        // The list is still there after AnyDrop was closed.
+        // Persist the job before giving it to the system's downloader.
         UserDefaults.standard.set(try? JSONEncoder().encode(jobs.map(\.saved)), forKey: "downloads")
+        if running == nil, native == nil, !restoring, active || backgroundDownloads == nil,
+           let job = jobs.first(where: { $0.state == .waiting }) {
+            if let backgroundDownloads, let url = nativeURL(for: job) {
+                let task = backgroundDownloads.makeTask(for: url, id: job.id)
+                native = (job, task, false)
+                job.state = .downloading
+                task.resume()
+            } else {
+                runLegacy(job)
+            }
+        }
+        // The original engine still needs the app to be running.
+        UIApplication.shared.isIdleTimerDisabled = running != nil
+    }
+
+    func setActive(_ active: Bool) {
+        self.active = active
+        if active {
+            reloadLibrary()
+            runNext()
+        }
+    }
+
+    func handleBackgroundEvents(completion: @escaping () -> Void) {
+        backgroundDownloads?.handleEvents(completion: completion)
+    }
+
+    private func nativeURL(for job: Job) -> URL? {
+        guard !job.choice.isAudio, job.item == nil, job.voice == nil, job.subtitles == nil,
+              !Downloader.hasWork(job.id), let url = BackgroundDownloader.directURL(job.link),
+              url.pathExtension.lowercased() == "srt" || !SignIns.hasKnownCookies(for: url) else { return nil }
+        return url
+    }
+
+    private func restoreBackgroundDownloads(_ backgroundDownloads: BackgroundDownloader) async {
+        for task in await backgroundDownloads.pendingTasks() where task.state == .running || task.state == .suspended {
+            guard native == nil, let job = jobs.first(where: { $0.id == task.taskDescription }) else {
+                task.cancel()
+                continue
+            }
+            native = (job, task, false)
+            job.state = .downloading
+            job.bytes = task.countOfBytesReceived
+            if task.countOfBytesExpectedToReceive > 0 { job.total = task.countOfBytesExpectedToReceive }
+            if task.state == .suspended { task.resume() }
+        }
+        restoring = false
+        runNext()
+    }
+
+    private func receive(_ task: URLSessionTask, event: BackgroundDownloader.Event) {
+        guard let id = task.taskDescription, let job = jobs.first(where: { $0.id == id }) else { return }
+        let current = native?.task.taskIdentifier == task.taskIdentifier
+        // A completed task can be missing from allTasks while its delegate events are still pending.
+        guard current || (native?.job !== job && running?.job !== job && job.state == .paused) else { return }
+        switch event {
+        case let .progress(bytes, total):
+            guard current, native?.pausing != true else { return }
+            job.bytes = bytes
+            job.total = total
+            return
+        case let .file(location):
+            do {
+                let ext = URL(string: job.link)?.pathExtension.lowercased() ?? ""
+                FileTags.set(BackgroundDownloader.jobTag, job.id, on: location)
+                FileTags.set(FileTags.source, job.link, on: location)
+                FileTags.set(FileTags.page, job.link, on: location)
+                let output = Downloader.destination(for: job.title, ext: ext, in: Self.folder)
+                try FileManager.default.moveItem(at: location, to: output)
+                jobs.removeAll { $0 === job }
+                reloadLibrary()
+            } catch {
+                job.state = .failed(error.localizedDescription)
+            }
+        case let .failure(error):
+            guard !current || native?.pausing != true else { return }
+            let code = (error as? URLError)?.code
+            if code == .cancelled {
+                if current, job.state != .waiting { job.state = .paused }
+            } else if current, active, URL(string: job.link)?.pathExtension.lowercased() != "srt",
+                      code == .badServerResponse || code == .cannotDecodeContentData || code == .userAuthenticationRequired {
+                // Cookies and site-specific requests are still the legacy engine's responsibility.
+                native = nil
+                runLegacy(job)
+                UIApplication.shared.isIdleTimerDisabled = true
+                return
+            } else {
+                job.state = .failed(error.localizedDescription)
+            }
+        }
+        // A cancellation callback can arrive after resume data has been saved.
+        if !current, case let .failure(error) = event, (error as? URLError)?.code == .cancelled { return }
+        backgroundDownloads?.discard(id)
+        if current { native = nil }
+        runNext()
+    }
+
+    private func runLegacy(_ job: Job) {
+        running = (job, Task { await run(job) })
     }
 
     private func run(_ job: Job) async {
