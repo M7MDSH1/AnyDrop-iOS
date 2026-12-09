@@ -1,11 +1,13 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 @main
 struct AnyDropApp: App {
     @State private var store = Store()
     @State private var browser = Browser()
     @State private var jukebox = Jukebox()
+    @State private var updates = Updates()
     /// Settings › Appearance: 0 follows the system, 1 light, 2 dark.
     @AppStorage("appearance") private var appearance = 0
     @Environment(\.scenePhase) private var phase
@@ -40,7 +42,17 @@ struct AnyDropApp: App {
             .environment(store)
             .environment(browser)
             .environment(jukebox)
+            .environment(updates)
             .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+            .task { await updates.checkAtStart() }
+            .alert("Update available", isPresented: Binding(get: { updates.offer != nil }, set: { if !$0 { updates.offer = nil } }),
+                   presenting: updates.offer) { release in
+                Button("Open page") { UIApplication.shared.open(release.page) }
+                Button("Later", role: .cancel) { updates.later(release) }
+                Button("Skip") { updates.skip(release) }
+            } message: { release in
+                Text("AnyDrop \(release.version) is ready. You have \(updates.version).")
+            }
             .onOpenURL { store.open($0) }
             .onChange(of: phase, initial: true) {
                 if phase == .active { store.reloadLibrary() }

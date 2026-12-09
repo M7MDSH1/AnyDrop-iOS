@@ -102,6 +102,77 @@ final class AppUITests: XCTestCase {
         XCTAssertEqual(result.label, "Other site loaded, ad server stopped, own ad server stopped")
     }
 
+    /// Add to start page, a new tab with the site on its start page, Remove, History, Close all tabs.
+    func testBrowserTabsHistoryAndSites() throws {
+        let app = XCUIApplication()
+        app.launch()
+        browse(app, to: "\(base)/browser.html")
+        XCTAssertTrue(app.webViews.staticTexts["AnyDrop browser page"].waitForExistence(timeout: 60), "the page didn't open")
+
+        app.buttons["browse.more"].tap()
+        app.buttons["Add to start page"].tap()
+        let name = app.textFields["site.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "no site form")
+        XCTAssertEqual(name.value as? String, "AnyDrop browser page")
+        app.buttons["site.save"].tap()
+        XCTAssertTrue(app.staticTexts["Added to the start page"].waitForExistence(timeout: 5), "not added")
+
+        let tabs = app.buttons["browse.tabs"]
+        XCTAssertEqual(tabs.label, "Tabs: 1")
+        tabs.tap()
+        XCTAssertTrue(app.buttons["tabs.new"].waitForExistence(timeout: 10), "no tab list")
+        keepScreenshot(app, "23-browser-tabs")
+        app.buttons["tabs.new"].tap()
+        let site = app.buttons.matching(
+            NSPredicate(format: "identifier == 'browse.site' AND label == 'AnyDrop browser page'")).firstMatch
+        XCTAssertTrue(site.waitForExistence(timeout: 10), "the site isn't on the new tab's start page")
+        XCTAssertEqual(tabs.label, "Tabs: 2")
+        keepScreenshot(app, "24-browser-start-page")
+
+        site.press(forDuration: 1.2)
+        app.buttons["Remove"].tap()
+        app.alerts.buttons["Remove"].tap()
+        XCTAssertTrue(site.waitForNonExistence(timeout: 10), "the site is still on the start page")
+
+        app.buttons["browse.more"].tap()
+        app.buttons["History"].tap()
+        let visit = app.buttons.matching(
+            NSPredicate(format: "identifier == 'history.visit' AND label BEGINSWITH 'AnyDrop browser page'")).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 10), "the page isn't in the history")
+        keepScreenshot(app, "25-browser-history")
+        visit.tap()
+        XCTAssertTrue(app.webViews.staticTexts["AnyDrop browser page"].waitForExistence(timeout: 60),
+                      "the history didn't open the page")
+
+        tabs.tap()
+        app.buttons["tabs.more"].tap()
+        app.buttons["Close all tabs"].tap()
+        app.alerts.buttons["Close all tabs"].tap()
+        let one = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Tabs: 1'"), object: tabs)
+        XCTAssertEqual(XCTWaiter.wait(for: [one], timeout: 10), .completed, tabs.label)
+        XCTAssertTrue(app.buttons["browse.site"].firstMatch.waitForExistence(timeout: 10), "the last tab isn't on the start page")
+    }
+
+    /// A page in another language than the phone's is offered a translation; Block ads here lets one site's ads in.
+    func testBrowserTranslateOfferAndAdsHere() throws {
+        let app = XCUIApplication()
+        app.launch()
+        browse(app, to: "\(base)/arabic.html")
+        XCTAssertTrue(app.staticTexts["Translate this page?"].waitForExistence(timeout: 60), "no translation offered")
+        keepScreenshot(app, "26-browser-translate")
+
+        browse(app, to: "\(base)/browser.html")
+        let blocked = app.webViews.staticTexts["Other site loaded, ad server stopped, own ad server stopped"]
+        XCTAssertTrue(blocked.waitForExistence(timeout: 60), "ads aren't blocked")
+        app.buttons["browse.more"].tap()
+        app.buttons["Block ads here"].tap()
+        let allowed = app.webViews.staticTexts["Other site loaded, ad server loaded, own ad server loaded"]
+        XCTAssertTrue(allowed.waitForExistence(timeout: 60), "ads are still blocked on this site")
+        app.buttons["browse.more"].tap()
+        app.buttons["Block ads here"].tap()
+        XCTAssertTrue(blocked.waitForExistence(timeout: 60), "ads aren't blocked again")
+    }
+
     /// Type a link, pick 240p: it downloads and joins, lands in the library, plays, and goes to Photos.
     func testDownloadPlayAndSaveToPhotos() throws {
         let app = XCUIApplication()
@@ -304,12 +375,21 @@ final class AppUITests: XCTestCase {
         tab.tap()
         XCTAssertTrue(app.switches["Block ads"].waitForExistence(timeout: 10), "no Block ads switch")
         keepScreenshot(app, "13-settings")
-        // About is at the bottom, under the tab bar until scrolled to.
-        app.swipeUp()
+        // Updates and About are at the bottom, under the tab bar until scrolled to.
         let version = app.descendants(matching: .any)["settings.version"]
+        for _ in 0..<3 where !(version.exists && version.isHittable) { app.swipeUp() }
         XCTAssertTrue(version.waitForExistence(timeout: 10), "no version")
         XCTAssertTrue(version.label.hasPrefix("AnyDrop v0."), version.label)
         keepScreenshot(app, "14-about")
+
+        // GitHub answers, or says it couldn't be reached: either way the check ends.
+        app.buttons["Check for updates"].tap()
+        let status = app.descendants(matching: .any)["settings.update"]
+        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(
+            format: "label BEGINSWITH 'You have the latest' OR label BEGINSWITH 'Version ' OR label BEGINSWITH 'Couldn'"),
+            object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 30), .completed, status.label)
+        keepScreenshot(app, "15-updates")
     }
 
     /// Signed in to a site in the Browser, its members-only videos download; Settings signs out of it.
@@ -405,6 +485,12 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 10))
         if let startShot { keepScreenshot(app, startShot) }
         address.tap()
+        // The tab kept from the last launch shows its address: clear it first.
+        let clear = app.buttons["Clear"]
+        if clear.waitForExistence(timeout: 2) {
+            clear.tap()
+            address.tap()
+        }
         address.typeText(link + "\n")
     }
 

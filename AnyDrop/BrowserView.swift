@@ -1,30 +1,48 @@
 import SwiftUI
+import UIKit
 import WebKit
 
 /// Browse to a page, then Download hands it to the Deck to pick a quality, as in the Android app's browser.
 struct BrowserView: View {
     @Environment(Store.self) private var store
     @Environment(Browser.self) private var browser
+    @AppStorage("blockAds") private var blockAds = true
     /// What the address bar shows: the page's address, or what is being typed.
     @State private var typed = ""
     @FocusState private var typing: Bool
+    @State private var showsTabs = false
+    @State private var showsHistory = false
+    @State private var editing: SiteEdit?
 
     var body: some View {
-        PageView(webView: browser.webView)
-            .overlay { cover }
-            .safeAreaInset(edge: .top, spacing: 0) { addressBar }
-            .safeAreaInset(edge: .bottom, spacing: 0) { controls }
+        let tab = browser.tab
+        PageView(webView: tab.webView)
+            .overlay { cover(tab) }
+            .overlay(alignment: .top) { translateCard(tab) }
+            .overlay(alignment: .bottom) { toast }
+            .safeAreaInset(edge: .top, spacing: 0) { addressBar(tab) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { controls(tab) }
             .background(.page)
-            .onChange(of: browser.address) { showAddress() }
+            .onChange(of: tab.address, initial: true) { showAddress() }
             .onChange(of: typing) { showAddress() }
+            .onAppear { tab.wake() }
+            .sheet(isPresented: $showsTabs) { TabsView() }
+            .sheet(isPresented: $showsHistory) { HistoryView { open($0) } }
+            .sheet(item: $editing) { SiteForm(edit: $0) }
     }
 
     private func showAddress() {
-        if !typing { typed = browser.address?.absoluteString ?? "" }
+        if !typing { typed = browser.tab.address?.absoluteString ?? "" }
+    }
+
+    /// Opens a page from the history or the start page in the tab on screen.
+    private func open(_ address: String) {
+        typing = false
+        if let url = URL(string: address) { browser.tab.open(url) }
     }
 
     /// The address pill, with Reload or Stop, and the page's progress along its bottom edge.
-    private var addressBar: some View {
+    private func addressBar(_ tab: BrowserTab) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.faint)
@@ -42,13 +60,13 @@ struct BrowserView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
                     .foregroundStyle(.faint)
-            } else if browser.loading {
-                Button("Stop loading", systemImage: "xmark") { browser.webView.stopLoading() }
+            } else if tab.loading, !tab.onStart {
+                Button("Stop loading", systemImage: "xmark") { tab.webView.stopLoading() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
                     .foregroundStyle(.muted)
-            } else if browser.address != nil {
-                Button("Reload", systemImage: "arrow.clockwise") { browser.reload() }
+            } else if tab.address != nil {
+                Button("Reload", systemImage: "arrow.clockwise") { tab.reload() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
                     .foregroundStyle(.muted)
@@ -62,37 +80,95 @@ struct BrowserView: View {
         .padding(.vertical, 8)
         .background(.page)
         .overlay(alignment: .bottom) {
-            if browser.loading {
-                ProgressView(value: browser.progress)
+            if tab.loading, !tab.onStart {
+                ProgressView(value: tab.progress)
                     .tint(Color.tangerine)
             }
         }
     }
 
-    /// Back, Forward, Download and the desktop-site switch.
-    private var controls: some View {
-        HStack(spacing: 6) {
-            iconButton("Back", "chevron.backward") { browser.webView.goBack() }
-                .disabled(!browser.canGoBack)
-            iconButton("Forward", "chevron.forward") { browser.webView.goForward() }
-                .disabled(!browser.canGoForward)
+    /// Back, Forward, Download, the tabs and the menu.
+    private func controls(_ tab: BrowserTab) -> some View {
+        HStack(spacing: 4) {
+            iconButton("Back", "chevron.backward") { tab.back() }
+                .disabled(!tab.canGoBackward)
+            iconButton("Forward", "chevron.forward") { tab.webView.goForward() }
+                .disabled(!tab.canGoForward || tab.onStart)
             Button {
-                guard let page = browser.page else { return }
+                guard let page = tab.page else { return }
                 store.screen = .deck
                 store.look(page.absoluteString)
             } label: {
                 Label("Download", systemImage: "arrow.down.to.line")
             }
             .buttonStyle(.pill())
-            .disabled(browser.page == nil)
+            .disabled(tab.page == nil)
             .accessibilityIdentifier("browse.download")
-            iconButton("Desktop site", "desktopcomputer") { browser.toggleDesktopSite() }
-                .background(browser.desktop ? Color.tangerineSoft : .clear, in: .circle)
-                .accessibilityAddTraits(browser.desktop ? .isSelected : [])
+            tabsButton
+            menu(tab)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.page)
+    }
+
+    /// How many tabs there are; opens the tab list.
+    private var tabsButton: some View {
+        Button {
+            browser.tab.takePicture()
+            showsTabs = true
+        } label: {
+            Text(verbatim: browser.tabs.count > 99 ? "99+" : String(browser.tabs.count))
+                .font(.caption.weight(.bold))
+                .minimumScaleFactor(0.6)
+                .frame(width: 24, height: 24)
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary, lineWidth: 2) }
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel(Text("Tabs: \(browser.tabs.count)"))
+        .accessibilityIdentifier("browse.tabs")
+    }
+
+    /// The Android app's menu. What acts on the page is off on the start page.
+    private func menu(_ tab: BrowserTab) -> some View {
+        Menu {
+            Button("New tab", systemImage: "plus.square.on.square") { browser.newTab() }
+            Button("History", systemImage: "clock.arrow.circlepath") { showsHistory = true }
+            Section {
+                Toggle(isOn: Binding(get: { tab.desktop }, set: { _ in tab.toggleDesktopSite() })) {
+                    Label("Desktop site", systemImage: "desktopcomputer")
+                }
+                Toggle(isOn: Binding(get: { browser.translates(tab.page) }, set: { on in
+                    if on { tab.translate() } else { tab.showOriginal() }
+                })) {
+                    Label("Translate page", systemImage: "translate")
+                }
+                if blockAds {
+                    Toggle(isOn: Binding(get: { browser.blocksAds(on: tab.page) }, set: { _ in browser.toggleAds(on: tab.page) })) {
+                        Label("Block ads here", systemImage: "hand.raised")
+                    }
+                }
+                Button("Add to start page", systemImage: "bookmark") {
+                    guard let page = tab.page else { return }
+                    editing = SiteEdit(name: Sites.suggestedName(title: tab.title, url: page.absoluteString),
+                                       address: page.absoluteString, fromPage: true)
+                }
+                Button("Copy link", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.url = tab.page
+                    browser.toast = Browser.Toast(text: String(localized: "Link copied"))
+                }
+                Button("Start page", systemImage: "house") { tab.showStart() }
+            }
+            .disabled(tab.page == nil)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.title3.weight(.medium))
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel(Text("More"))
+        .accessibilityIdentifier("browse.more")
     }
 
     private func iconButton(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -105,9 +181,14 @@ struct BrowserView: View {
         .accessibilityLabel(Text(title))
     }
 
-    /// In place of the page: why it didn't open, or the start page before the first one.
-    @ViewBuilder private var cover: some View {
-        if let failure = browser.failure {
+    /// Over the page: the visited pages that match while typing, the start page, or why a page didn't open.
+    @ViewBuilder private func cover(_ tab: BrowserTab) -> some View {
+        let matches = typing ? Array(History.search(browser.history, typed).prefix(8)) : []
+        if !matches.isEmpty {
+            suggestions(matches)
+        } else if tab.onStart {
+            StartPage(edit: { editing = $0 }, seeAll: { showsHistory = true }, open: { open($0) })
+        } else if let failure = tab.failure {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -118,150 +199,243 @@ struct BrowserView: View {
                         .foregroundStyle(.statusRed)
                         .accessibilityIdentifier("browse.error")
                 }
-                Button("Retry") { browser.reload() }
+                Button("Retry") { tab.reload() }
                     .buttonStyle(.pill(.tonal, small: true))
             }
             .card()
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(.page)
-        } else if browser.url == nil {
-            VStack(spacing: 12) {
-                AppMark()
-                Text("Browse & download").font(.title3.weight(.semibold))
-                Text("Open any site, then tap Download to pick a quality.")
-                    .font(.subheadline)
-                    .foregroundStyle(.muted)
-                    .multilineTextAlignment(.center)
+        }
+    }
+
+    /// While typing: the visited pages that match, newest first.
+    private func suggestions(_ matches: [Visit]) -> some View {
+        List {
+            Section {
+                ForEach(matches, id: \.self) { visit in
+                    Button { open(visit.url) } label: { VisitRow(visit: visit) }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.surface)
+                }
+            } header: {
+                if typed.isEmpty { Text("Recently visited") } else { Text("From history") }
             }
-            .padding(32)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.page)
+            Button("See all history") {
+                typing = false
+                showsHistory = true
+            }
+            .listRowBackground(Color.surface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(.page)
+    }
+
+    /// The Android app's translate message, under the address bar.
+    @ViewBuilder private func translateCard(_ tab: BrowserTab) -> some View {
+        if let state = tab.translation, !tab.onStart, !typing {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if state == .done {
+                        Text("Page translated").font(.subheadline.weight(.semibold))
+                    } else {
+                        Text("Translate this page?").font(.subheadline.weight(.semibold))
+                    }
+                    Menu {
+                        Picker("Translation language", selection: Binding(get: { browser.language },
+                                                                         set: { browser.translate(to: $0) })) {
+                            ForEach(languages, id: \.self) { code in
+                                Text(verbatim: name(of: code)).tag(code)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(verbatim: name(of: browser.language) + " · ")
+                            Text("Google Translate")
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.muted)
+                    }
+                    .accessibilityLabel(Text("Translation language"))
+                }
+                Spacer(minLength: 8)
+                switch state {
+                case .working:
+                    ProgressView()
+                case .done:
+                    Button("Show original") { tab.showOriginal() }
+                        .buttonStyle(.pill(.tonal, small: true))
+                case .offer:
+                    Button("Translate") { tab.translate() }
+                        .buttonStyle(.pill(small: true))
+                }
+                Button("Close", systemImage: "xmark") { tab.translation = nil }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.faint)
+            }
+            .card(padding: 12)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .task(id: state) {
+                // The offer goes after 12 seconds, the done message after 6.
+                guard state != .working else { return }
+                try? await Task.sleep(for: .seconds(state == .offer ? 12 : 6))
+                if !Task.isCancelled, tab.translation == state { tab.translation = nil }
+            }
+        }
+    }
+
+    /// The card's languages by name, the one in use among them.
+    private var languages: [String] {
+        let codes = Translate.languages.contains(browser.language) ? Translate.languages : Translate.languages + [browser.language]
+        return codes.sorted { name(of: $0).localizedStandardCompare(name(of: $1)) == .orderedAscending }
+    }
+
+    private func name(of code: String) -> String {
+        Locale.current.localizedString(forIdentifier: code) ?? code
+    }
+
+    /// A moment's message over the controls; Switch shows a tab a link opened in.
+    @ViewBuilder private var toast: some View {
+        if let toast = browser.toast {
+            HStack(spacing: 12) {
+                Text(toast.text)
+                    .font(.subheadline)
+                if let id = toast.tab, let opened = browser.tabs.first(where: { $0.id == id }) {
+                    Button("Switch") {
+                        browser.select(opened)
+                        browser.toast = nil
+                    }
+                    .buttonStyle(.pill(.tonal, small: true))
+                }
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, toast.tab == nil ? 18 : 6)
+            .padding(.vertical, 6)
+            .frame(minHeight: 44)
+            .background(.surface, in: .capsule)
+            .overlay { Capsule().strokeBorder(.hairline) }
+            .padding(.bottom, 12)
+            .task(id: toast) {
+                try? await Task.sleep(for: .seconds(toast.tab == nil ? 3 : 6))
+                if !Task.isCancelled, browser.toast == toast { browser.toast = nil }
+            }
         }
     }
 }
 
-/// The browser's one page and what the screen shows about it. It lives as long as the app, so the page
-/// is still there after a visit to another tab.
-@MainActor @Observable
-final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate {
-    struct Failure {
-        let url: URL?
-        let message: String
-    }
+/// The start page: the sites, which stand in for bookmarks, and the pages visited last.
+private struct StartPage: View {
+    @Environment(Browser.self) private var browser
+    let edit: (SiteEdit) -> Void
+    let seeAll: () -> Void
+    let open: (String) -> Void
+    @State private var removing: Site?
 
-    let webView: WKWebView
-    private(set) var url: URL?
-    private(set) var canGoBack = false
-    private(set) var canGoForward = false
-    private(set) var loading = false
-    private(set) var progress = 0.0
-    /// The last page asked for didn't open.
-    private(set) var failure: Failure?
-    /// Sites are asked for their computer version, the way Safari on a Mac asks.
-    private(set) var desktop = false
-    @ObservationIgnored private var adRules: Task<Void, Never>?
-    @ObservationIgnored private var adRuleList: WKContentRuleList?
-    @ObservationIgnored private var watching: [NSKeyValueObservation] = []
-
-    /// What the address bar shows: the page, or the one that didn't open.
-    var address: URL? { failure?.url ?? url }
-    /// The page Download hands to the Deck.
-    var page: URL? { failure == nil ? url : nil }
-
-    private static let macSafari =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
-
-    override init() {
-        let setup = WKWebViewConfiguration()
-        setup.allowsInlineMediaPlayback = true
-        webView = WKWebView(frame: .zero, configuration: setup)
-        super.init()
-        webView.navigationDelegate = self
-        webView.uiDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
-        watching = [watch(\.url), watch(\.canGoBack), watch(\.canGoForward), watch(\.isLoading),
-                    watch(\.estimatedProgress)]
-        adRules = Task { await compileAdRules() }
-    }
-
-    /// Opens what was typed in the address bar.
-    func go(_ text: String) {
-        guard let url = WebAddress.url(for: text) else { return }
-        Task {
-            // Rules added after a page starts loading don't apply to it.
-            await adRules?.value
-            webView.load(URLRequest(url: url))
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                HStack(spacing: 14) {
+                    AppMark(size: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Browse & download").font(.headline)
+                        Text("Open any site, then tap Download to pick a quality.")
+                            .font(.subheadline)
+                            .foregroundStyle(.muted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                VStack(spacing: 14) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4),
+                              spacing: 16) {
+                        ForEach(Array(browser.sites.enumerated()), id: \.offset) { index, site in
+                            SiteTile(name: site.name) { open(site.url) }
+                                .contextMenu {
+                                    Button("Edit", systemImage: "pencil") {
+                                        edit(SiteEdit(old: site, name: site.name, address: site.url))
+                                    }
+                                    if index > 0 {
+                                        Button("Move to top", systemImage: "arrow.up.to.line") { browser.moveToTop(site) }
+                                    }
+                                    Button("Remove", systemImage: "trash", role: .destructive) { removing = site }
+                                }
+                        }
+                        SiteTile(name: String(localized: "Add site"), symbol: "plus") {
+                            edit(SiteEdit(name: "", address: ""))
+                        }
+                    }
+                    Text("Long-press a site to edit, move or remove it")
+                        .font(.caption)
+                        .foregroundStyle(.faint)
+                        .multilineTextAlignment(.center)
+                    if browser.sites != Sites.defaults {
+                        Button("Restore default sites") { browser.restoreSites() }
+                            .buttonStyle(.pill(.tonal, small: true))
+                    }
+                }
+                if !browser.history.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Recently visited").sectionLabel()
+                            Spacer()
+                            Button("See all", action: seeAll)
+                                .font(.subheadline)
+                        }
+                        ForEach(browser.history.prefix(5), id: \.self) { visit in
+                            Button { open(visit.url) } label: { VisitRow(visit: visit) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .card()
+                }
+            }
+            .padding(16)
+        }
+        .background(.page)
+        .alert("Remove site", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { site in
+            Button("Remove", role: .destructive) { browser.remove(site) }
+            Button("Cancel", role: .cancel) {}
+        } message: { site in
+            Text("Remove \(site.name) from the start page?")
         }
     }
+}
 
-    /// Loads the page again, or tries again the one that didn't open.
-    func reload() {
-        if let failed = failure?.url {
-            webView.load(URLRequest(url: failed))
-        } else {
-            webView.reload()
+/// A start-page site: the first letter of its name in a square, the name under it.
+private struct SiteTile: View {
+    let name: String
+    var symbol: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Group {
+                    if let symbol {
+                        Image(systemName: symbol).font(.title2.weight(.semibold))
+                    } else {
+                        Text(verbatim: name.first.map { String($0).uppercased() } ?? "?").font(.title2.weight(.bold))
+                    }
+                }
+                .foregroundStyle(symbol == nil ? Color.tangerineText : Color.muted)
+                .frame(width: 56, height: 56)
+                .background(symbol == nil ? Color.tangerineSoft : Color.field, in: .rect(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.hairline) }
+                Text(verbatim: name)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
         }
-    }
-
-    func toggleDesktopSite() {
-        desktop.toggle()
-        webView.customUserAgent = desktop ? Self.macSafari : nil
-        reload()
-    }
-
-    private func watch<Value>(_ path: KeyPath<WKWebView, Value>) -> NSKeyValueObservation {
-        webView.observe(path) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
-    }
-
-    private func refresh() {
-        url = webView.url
-        canGoBack = webView.canGoBack
-        canGoForward = webView.canGoForward
-        loading = webView.isLoading
-        progress = webView.estimatedProgress
-    }
-
-    private func compileAdRules() async {
-        adRuleList = try? await WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "AnyDropAds", encodedContentRuleList: AdBlock.rules)
-        // Settings › Block ads; on until it's turned off.
-        if UserDefaults.standard.object(forKey: "blockAds") as? Bool ?? true, let adRuleList {
-            webView.configuration.userContentController.add(adRuleList)
-        }
-    }
-
-    /// Settings › Block ads: turns the blocker on or off, then loads the page again.
-    func blockAds(_ on: Bool) {
-        Task {
-            await adRules?.value
-            guard let adRuleList else { return }
-            let content = webView.configuration.userContentController
-            content.remove(adRuleList)
-            if on { content.add(adRuleList) }
-            if url != nil { reload() }
-        }
-    }
-
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        failure = nil
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        let error = error as NSError
-        // Cancelled: another page was asked for meanwhile.
-        guard error.code != NSURLErrorCancelled else { return }
-        failure = Failure(url: error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, message: error.localizedDescription)
-    }
-
-    /// A link that opens a new window opens here instead. Windows a page opens by itself, the way
-    /// pop-under ads do, don't open at all.
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.navigationType == .linkActivated { webView.load(navigationAction.request) }
-        return nil
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityIdentifier("browse.site")
     }
 }
 
@@ -281,12 +455,18 @@ enum WebAddress {
     }
 }
 
-/// The browser's WKWebView in SwiftUI (iOS 26's own WebView needs iOS 26). Browser makes it once, so
-/// the page survives tab switches.
+/// The tab's WKWebView in SwiftUI (iOS 26's own WebView needs iOS 26). Each tab keeps its own web view, so its
+/// page survives switching tabs and screens; this shows the one on screen.
 private struct PageView: UIViewRepresentable {
     let webView: WKWebView
 
-    func makeUIView(context: Context) -> WKWebView { webView }
+    func makeUIView(context: Context) -> UIView { UIView() }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ box: UIView, context: Context) {
+        guard webView.superview !== box else { return }
+        box.subviews.forEach { $0.removeFromSuperview() }
+        webView.frame = box.bounds
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        box.addSubview(webView)
+    }
 }

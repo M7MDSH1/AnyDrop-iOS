@@ -70,6 +70,7 @@ struct SettingsView: View {
                         Link("Source code", destination: code)
                     }
                 }
+                UpdatesSection()
                 Section {
                     VStack(spacing: 8) {
                         AppMark(size: 56)
@@ -91,6 +92,52 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(.page)
             .navigationTitle("Settings")
+        }
+    }
+}
+
+/// Settings › Updates: which version this is, and whether GitHub has a newer one. An iPhone can't install it
+/// from here, so a newer one opens its page.
+private struct UpdatesSection: View {
+    @Environment(Updates.self) private var updates
+
+    var body: some View {
+        Section {
+            HStack(spacing: 10) {
+                status
+                    .font(.subheadline)
+                    .foregroundStyle(.muted)
+                    .accessibilityIdentifier("settings.update")
+                Spacer(minLength: 8)
+                if updates.status == .checking { ProgressView() }
+            }
+            if case .available(let release) = updates.status {
+                Link("Open page", destination: release.page)
+            } else if updates.status == .checking {
+                Button("Checking…") {}
+                    .disabled(true)
+            } else {
+                Button("Check for updates") {
+                    Task { await updates.check() }
+                }
+            }
+        } header: {
+            Text("Updates")
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch updates.status {
+        case .idle:
+            Text("You have version \(updates.version).")
+        case .checking:
+            Text("Checking for updates…")
+        case .upToDate:
+            Text("You have the latest version (v\(updates.version))")
+        case .failed:
+            Text("Couldn't reach GitHub. Check your connection and try again.")
+        case .available(let release):
+            Text("Version \(release.version) is out (you have \(updates.version)).")
         }
     }
 }
