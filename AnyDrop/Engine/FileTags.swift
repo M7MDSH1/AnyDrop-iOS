@@ -122,10 +122,14 @@ enum SignIns {
         Task { _ = await read(waiting: 60) }
     }
 
-    /// The Browser's cookies as a cookies.txt for yt-dlp, or nil when there are none. WebKit gets [seconds] to
-    /// answer; then the cookies it gave last are used. The caller deletes the file.
-    @MainActor static func cookieFile(waiting seconds: Double = 20) async -> URL? {
-        guard let cookies = await read(waiting: seconds), !cookies.isEmpty else { return nil }
+    /// The Browser's cookies as a cookies.txt for yt-dlp, or nil when there are none. The caller deletes it.
+    @MainActor static func cookieFile() async -> URL? {
+        await read().flatMap(cookieFile(for:))
+    }
+
+    /// [cookies] as a cookies.txt for yt-dlp, or nil when there are none. The caller deletes it.
+    static func cookieFile(for cookies: [HTTPCookie]) -> URL? {
+        guard !cookies.isEmpty else { return nil }
         var lines = ["# Netscape HTTP Cookie File"]
         for cookie in cookies {
             let expires = Int(cookie.expiresDate?.timeIntervalSince1970 ?? 0)
@@ -147,10 +151,10 @@ enum SignIns {
     /// record for some cookies (a site by its IP address), so the cookies themselves count too.
     @MainActor static func sites() async -> [String] {
         let store = WKWebsiteDataStore.default()
-        let records = (await answer(within: 20, { await store.dataRecords(ofTypes: [WKWebsiteDataTypeCookies]) }) ?? [])
+        let records = (await answer(within: 10, { await store.dataRecords(ofTypes: [WKWebsiteDataTypeCookies]) }) ?? [])
             .map(\.displayName)
         var sites = Set(records)
-        for cookie in await read(waiting: 20) ?? [] {
+        for cookie in await read() ?? [] {
             let host = domain(of: cookie)
             if !records.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { sites.insert(host) }
         }
@@ -164,27 +168,29 @@ enum SignIns {
             let host = domain(of: cookie)
             return host == site || host.hasSuffix("." + site)
         }
-        for cookie in (await read(waiting: 20) ?? []).filter(belongs) {
-            _ = await answer(within: 20, { await store.httpCookieStore.deleteCookie(cookie) })
+        for cookie in (await read() ?? []).filter(belongs) {
+            _ = await answer(within: 10, { await store.httpCookieStore.deleteCookie(cookie) })
         }
         known = known?.filter { !belongs($0) }
         // Questions asked before the sign-out can't bring its cookies back.
         heard = asked
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        let records = (await answer(within: 20, { await store.dataRecords(ofTypes: types) }) ?? []).filter { $0.displayName == site }
+        let records = (await answer(within: 10, { await store.dataRecords(ofTypes: types) }) ?? []).filter { $0.displayName == site }
         // Nothing to remove when WebKit keeps no record for the site (one known by its IP address).
-        if !records.isEmpty { _ = await answer(within: 20, { await store.removeData(ofTypes: types, for: records) }) }
+        if !records.isEmpty { _ = await answer(within: 10, { await store.removeData(ofTypes: types, for: records) }) }
     }
 
     private static func domain(of cookie: HTTPCookie) -> String {
         cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
     }
 
-    /// WebKit's cookies, or the ones it gave last when it doesn't answer within [seconds].
-    @MainActor private static func read(waiting seconds: Double) async -> [HTTPCookie]? {
+    /// WebKit's cookies, or the ones it gave last when it doesn't answer within [seconds]: by default a few
+    /// seconds once the Browser has them at hand, longer before.
+    @MainActor private static func read(waiting seconds: Double? = nil) async -> [HTTPCookie]? {
         asked += 1
         let question = asked
-        guard let fresh = await answer(within: seconds, { await WKWebsiteDataStore.default().httpCookieStore.allCookies() })
+        let patience = seconds ?? (known == nil ? 10 : 3)
+        guard let fresh = await answer(within: patience, { await WKWebsiteDataStore.default().httpCookieStore.allCookies() })
         else { return known }
         // An older question answered late doesn't undo a newer answer.
         if question > heard {

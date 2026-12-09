@@ -1,5 +1,4 @@
 import AVFoundation
-import WebKit
 import XCTest
 @testable import AnyDrop
 
@@ -141,8 +140,9 @@ final class EngineTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: work.path), "what it kept was left behind")
     }
 
-    /// A site that only shows a video to signed-in people gives it to AnyDrop with the Browser's sign-in.
-    @MainActor func testBrowserSignInsReachTheDownload() async throws {
+    /// A site that only shows a video to signed-in people gives it to AnyDrop with a sign-in's cookies. The UI
+    /// test signs in through the Browser: WebKit's cookie store can take minutes to answer a test like this one.
+    func testSignInCookiesReachTheDownload() async throws {
         let link = "\(base)/private/members.html"
         do {
             _ = try await Downloader.lookup(link)
@@ -151,12 +151,8 @@ final class EngineTests: XCTestCase {
 
         let host = URL(string: base)?.host ?? "127.0.0.1"
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: host, .path: "/", .name: "anydrop_login", .value: "yes"]))
-        let cookies = WKWebsiteDataStore.default().httpCookieStore
-        await cookies.setCookie(cookie)
-        // WebKit's cookie store takes many seconds to answer in CI.
-        let exported = await SignIns.cookieFile(waiting: 120)
-        await cookies.deleteCookie(cookie)
-        let file = try XCTUnwrap(exported, "no cookies.txt")
+        XCTAssertNil(SignIns.cookieFile(for: []))
+        let file = try XCTUnwrap(SignIns.cookieFile(for: [cookie]), "no cookies.txt")
         defer { try? FileManager.default.removeItem(at: file) }
 
         let found = try await Downloader.lookup(link, cookies: file)
