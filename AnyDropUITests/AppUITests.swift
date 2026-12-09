@@ -408,14 +408,15 @@ final class AppUITests: XCTestCase {
 
         app.tabBars.buttons["Settings"].tap()
         app.buttons["Signed-in sites"].tap()
-        // A to Z, so the test server's 127.0.0.1 comes first.
+        // A to Z, so the test server's 127.0.0.1 comes first. WebKit's cookie store takes many seconds to
+        // answer in CI.
         let signOut = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'signin.out.'"))
-        XCTAssertTrue(signOut.firstMatch.waitForExistence(timeout: 10), "no signed-in sites")
+        XCTAssertTrue(signOut.firstMatch.waitForExistence(timeout: 60), "no signed-in sites")
         keepScreenshot(app, "17-signed-in-sites")
         let sites = signOut.count
         signOut.firstMatch.tap()
         app.alerts.buttons["Sign out"].tap()
-        XCTAssertTrue(wait(for: signOut, count: sites - 1, timeout: 10), "still signed in")
+        XCTAssertTrue(wait(for: signOut, count: sites - 1, timeout: 90), "still signed in")
 
         app.tabBars.buttons["Deck"].tap()
         type(app, "\(base)/private/members.html")

@@ -153,7 +153,8 @@ final class EngineTests: XCTestCase {
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: host, .path: "/", .name: "anydrop_login", .value: "yes"]))
         let cookies = WKWebsiteDataStore.default().httpCookieStore
         await cookies.setCookie(cookie)
-        let exported = await SignIns.cookieFile()
+        // WebKit's cookie store takes many seconds to answer in CI.
+        let exported = await SignIns.cookieFile(waiting: 120)
         await cookies.deleteCookie(cookie)
         let file = try XCTUnwrap(exported, "no cookies.txt")
         defer { try? FileManager.default.removeItem(at: file) }

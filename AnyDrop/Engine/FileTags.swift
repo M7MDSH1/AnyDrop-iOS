@@ -111,10 +111,21 @@ enum Subtitles {
 /// The Browser's sign-ins, for downloads: a site that only shows a video to signed-in people gives it to
 /// yt-dlp too.
 enum SignIns {
-    /// The Browser's cookies as a cookies.txt for yt-dlp, or nil when there are none. The caller deletes it.
-    @MainActor static func cookieFile() async -> URL? {
-        guard let cookies = await answer({ await WKWebsiteDataStore.default().httpCookieStore.allCookies() }),
-              !cookies.isEmpty else { return nil }
+    /// WebKit's cookies as it gave them last. Its cookie store can take many seconds to answer, or not answer
+    /// at all (seen in CI), so the Browser asks after each page it loads, and what can't wait uses this.
+    @MainActor private static var known: [HTTPCookie]?
+    @MainActor private static var asked = 0
+    @MainActor private static var heard = 0
+
+    /// Asks WebKit for the cookies now, so a download soon after has them at hand: after each Browser page.
+    @MainActor static func refresh() {
+        Task { _ = await read(waiting: 60) }
+    }
+
+    /// The Browser's cookies as a cookies.txt for yt-dlp, or nil when there are none. WebKit gets [seconds] to
+    /// answer; then the cookies it gave last are used. The caller deletes the file.
+    @MainActor static func cookieFile(waiting seconds: Double = 20) async -> URL? {
+        guard let cookies = await read(waiting: seconds), !cookies.isEmpty else { return nil }
         var lines = ["# Netscape HTTP Cookie File"]
         for cookie in cookies {
             let expires = Int(cookie.expiresDate?.timeIntervalSince1970 ?? 0)
@@ -136,9 +147,10 @@ enum SignIns {
     /// record for some cookies (a site by its IP address), so the cookies themselves count too.
     @MainActor static func sites() async -> [String] {
         let store = WKWebsiteDataStore.default()
-        let records = (await answer({ await store.dataRecords(ofTypes: [WKWebsiteDataTypeCookies]) }) ?? []).map(\.displayName)
+        let records = (await answer(within: 20, { await store.dataRecords(ofTypes: [WKWebsiteDataTypeCookies]) }) ?? [])
+            .map(\.displayName)
         var sites = Set(records)
-        for cookie in await answer({ await store.httpCookieStore.allCookies() }) ?? [] {
+        for cookie in await read(waiting: 20) ?? [] {
             let host = domain(of: cookie)
             if !records.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { sites.insert(host) }
         }
@@ -148,25 +160,43 @@ enum SignIns {
     /// Signs the Browser out of [site], one of sites(): its cookies and everything else it stored.
     @MainActor static func signOut(of site: String) async {
         let store = WKWebsiteDataStore.default()
-        for cookie in await answer({ await store.httpCookieStore.allCookies() }) ?? [] {
+        func belongs(_ cookie: HTTPCookie) -> Bool {
             let host = domain(of: cookie)
-            if host == site || host.hasSuffix("." + site) {
-                _ = await answer({ await store.httpCookieStore.deleteCookie(cookie) })
-            }
+            return host == site || host.hasSuffix("." + site)
         }
+        for cookie in (await read(waiting: 20) ?? []).filter(belongs) {
+            _ = await answer(within: 20, { await store.httpCookieStore.deleteCookie(cookie) })
+        }
+        known = known?.filter { !belongs($0) }
+        // Questions asked before the sign-out can't bring its cookies back.
+        heard = asked
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        let records = (await answer({ await store.dataRecords(ofTypes: types) }) ?? []).filter { $0.displayName == site }
+        let records = (await answer(within: 20, { await store.dataRecords(ofTypes: types) }) ?? []).filter { $0.displayName == site }
         // Nothing to remove when WebKit keeps no record for the site (one known by its IP address).
-        if !records.isEmpty { _ = await answer({ await store.removeData(ofTypes: types, for: records) }) }
+        if !records.isEmpty { _ = await answer(within: 20, { await store.removeData(ofTypes: types, for: records) }) }
     }
 
     private static func domain(of cookie: HTTPCookie) -> String {
         cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
     }
 
-    /// What [ask] gives, or nil when WebKit hasn't answered in 5 seconds: its cookie store sometimes never
+    /// WebKit's cookies, or the ones it gave last when it doesn't answer within [seconds].
+    @MainActor private static func read(waiting seconds: Double) async -> [HTTPCookie]? {
+        asked += 1
+        let question = asked
+        guard let fresh = await answer(within: seconds, { await WKWebsiteDataStore.default().httpCookieStore.allCookies() })
+        else { return known }
+        // An older question answered late doesn't undo a newer answer.
+        if question > heard {
+            heard = question
+            known = fresh
+        }
+        return fresh
+    }
+
+    /// What [ask] gives, or nil when WebKit hasn't answered within [seconds]: its cookie store sometimes never
     /// does (seen in CI), and a lookup must not wait for ever. An unanswered ask stays suspended.
-    @MainActor private static func answer<T>(_ ask: @escaping @MainActor () async -> T) async -> T? {
+    @MainActor private static func answer<T>(within seconds: Double, _ ask: @escaping @MainActor () async -> T) async -> T? {
         await withCheckedContinuation { (done: CheckedContinuation<T?, Never>) in
             let first = First()
             Task { @MainActor in
@@ -174,7 +204,7 @@ enum SignIns {
                 if first.claim() { done.resume(returning: value) }
             }
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(seconds))
                 if first.claim() { done.resume(returning: nil) }
             }
         }

@@ -500,6 +500,8 @@ final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelega
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         lookAtLanguage()
+        // A sign-in on this page reaches the next download without waiting for WebKit then.
+        SignIns.refresh()
     }
 
     /// iOS closed the page to free memory: it loads again now, or when its tab is shown.
