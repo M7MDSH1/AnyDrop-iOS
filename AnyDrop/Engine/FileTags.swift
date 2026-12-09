@@ -113,8 +113,8 @@ enum Subtitles {
 enum SignIns {
     /// The Browser's cookies as a cookies.txt for yt-dlp, or nil when there are none. The caller deletes it.
     @MainActor static func cookieFile() async -> URL? {
-        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
-        guard !cookies.isEmpty else { return nil }
+        guard let cookies = await answer({ await WKWebsiteDataStore.default().httpCookieStore.allCookies() }),
+              !cookies.isEmpty else { return nil }
         var lines = ["# Netscape HTTP Cookie File"]
         for cookie in cookies {
             let expires = Int(cookie.expiresDate?.timeIntervalSince1970 ?? 0)
@@ -136,9 +136,9 @@ enum SignIns {
     /// record for some cookies (a site by its IP address), so the cookies themselves count too.
     @MainActor static func sites() async -> [String] {
         let store = WKWebsiteDataStore.default()
-        let records = await store.dataRecords(ofTypes: [WKWebsiteDataTypeCookies]).map(\.displayName)
+        let records = (await answer({ await store.dataRecords(ofTypes: [WKWebsiteDataTypeCookies]) }) ?? []).map(\.displayName)
         var sites = Set(records)
-        for cookie in await store.httpCookieStore.allCookies() {
+        for cookie in await answer({ await store.httpCookieStore.allCookies() }) ?? [] {
             let host = domain(of: cookie)
             if !records.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { sites.insert(host) }
         }
@@ -148,16 +148,45 @@ enum SignIns {
     /// Signs the Browser out of [site], one of sites(): its cookies and everything else it stored.
     @MainActor static func signOut(of site: String) async {
         let store = WKWebsiteDataStore.default()
-        for cookie in await store.httpCookieStore.allCookies() {
+        for cookie in await answer({ await store.httpCookieStore.allCookies() }) ?? [] {
             let host = domain(of: cookie)
-            if host == site || host.hasSuffix("." + site) { await store.httpCookieStore.deleteCookie(cookie) }
+            if host == site || host.hasSuffix("." + site) {
+                _ = await answer({ await store.httpCookieStore.deleteCookie(cookie) })
+            }
         }
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        let records = await store.dataRecords(ofTypes: types)
-        await store.removeData(ofTypes: types, for: records.filter { $0.displayName == site })
+        let records = (await answer({ await store.dataRecords(ofTypes: types) }) ?? []).filter { $0.displayName == site }
+        // Nothing to remove when WebKit keeps no record for the site (one known by its IP address).
+        if !records.isEmpty { _ = await answer({ await store.removeData(ofTypes: types, for: records) }) }
     }
 
     private static func domain(of cookie: HTTPCookie) -> String {
         cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+    }
+
+    /// What [ask] gives, or nil when WebKit hasn't answered in 5 seconds: its cookie store sometimes never
+    /// does (seen in CI), and a lookup must not wait for ever. An unanswered ask stays suspended.
+    @MainActor private static func answer<T>(_ ask: @escaping @MainActor () async -> T) async -> T? {
+        await withCheckedContinuation { (done: CheckedContinuation<T?, Never>) in
+            let first = First()
+            Task { @MainActor in
+                let value = await ask()
+                if first.claim() { done.resume(returning: value) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                if first.claim() { done.resume(returning: nil) }
+            }
+        }
+    }
+}
+
+/// The first of two answers wins. Both come on the main actor, so it needs no lock.
+private final class First: @unchecked Sendable {
+    private var taken = false
+
+    func claim() -> Bool {
+        defer { taken = true }
+        return !taken
     }
 }
