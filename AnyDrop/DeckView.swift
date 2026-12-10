@@ -8,14 +8,16 @@ struct DeckView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var wide = false
 
-    private var hasDownloads: Bool { !store.jobs.isEmpty || !store.photos.completedDownloads.isEmpty }
-
     private var showsLookup: Bool {
         if case .none = store.lookup { return false }
         return true
     }
 
     var body: some View {
+        // Observe both collections here so the active rows and export receipts refresh together.
+        let jobs = store.jobs
+        let completed = store.photos.completedDownloads
+        let hasDownloads = !jobs.isEmpty || !completed.isEmpty
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -24,10 +26,10 @@ struct DeckView: View {
                     let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
                         : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
                     layout {
-                        lookupView
+                        lookupView(showEmpty: !hasDownloads)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if hasDownloads {
-                            downloads
+                            downloads(jobs: jobs, completed: completed)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -98,10 +100,10 @@ struct DeckView: View {
         Task { @MainActor in store.look(strings.first ?? "") }
     }
 
-    @ViewBuilder private var lookupView: some View {
+    @ViewBuilder private func lookupView(showEmpty: Bool) -> some View {
         switch store.lookup {
         case .none:
-            if !hasDownloads {
+            if showEmpty {
                 VStack(spacing: 12) {
                     AppMark()
                     Text("Paste a link, or type a name").font(.title3.weight(.semibold))
@@ -154,22 +156,24 @@ struct DeckView: View {
     }
 
     /// The downloads, with Pause all or Resume all when there are several.
-    private var downloads: some View {
-        LazyVStack(alignment: .leading, spacing: 10) {
+    private func downloads(jobs: [Job], completed: [PhotoExports.Record]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Downloads").font(.title3.weight(.bold))
                 Spacer(minLength: 8)
-                if store.jobs.filter({ $0.state == .waiting || $0.state == .downloading }).count > 1 {
+                if jobs.filter({ $0.state == .waiting || $0.state == .downloading }).count > 1 {
                     Button("Pause all") { store.pauseAll() }
                         .buttonStyle(.pill(.tonal, small: true))
-                } else if store.jobs.filter({ $0.state == .paused }).count > 1 {
+                } else if jobs.filter({ $0.state == .paused }).count > 1 {
                     Button("Resume all") { store.resumeAll() }
                         .buttonStyle(.pill(.tonal, small: true))
                 }
             }
-            ForEach(store.jobs) { JobCard(job: $0) }
-            ForEach(store.photos.completedDownloads) { record in
-                completedDownload(record)
+            ForEach(jobs) { JobCard(job: $0) }
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(completed) { record in
+                    completedDownload(record)
+                }
             }
         }
     }
