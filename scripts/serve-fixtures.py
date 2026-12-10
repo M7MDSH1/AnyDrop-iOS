@@ -23,6 +23,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path):
         self.slow = path.startswith('/slow/')
         path = path.removeprefix('/slow') if self.slow else path
+        if path.startswith('/photos-test/') and path.split('?', 1)[0].endswith('.mp4'):
+            path = '/progressive.mp4'
         return super().translate_path(path.removeprefix('/private') if path.startswith('/private/') else path)
 
     def send_head(self):
