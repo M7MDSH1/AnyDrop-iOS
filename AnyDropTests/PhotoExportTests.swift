@@ -88,6 +88,56 @@ final class PhotoExportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: snapshot), bytes)
     }
 
+    @MainActor func testDeckShowsThisLaunchUntilClearedAndJournalForgetsGoneFiles() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = folder.appendingPathComponent("journal.json")
+        let queue = PhotoExports(journal: journal)
+        // File dates may be coarser than Date.now: keep "before launch" and "after launch" apart.
+        Thread.sleep(forTimeInterval: 0.1)
+        let kept = folder.appendingPathComponent("kept.mp4")
+        let gone = folder.appendingPathComponent("gone.mp4")
+        for (file, id) in [(kept, "kept"), (gone, "gone")] {
+            try Data([0]).write(to: file)
+            FileTags.completedVideo(file, id: id, destination: .anyDrop)
+        }
+        queue.sync(with: [kept, gone])
+        XCTAssertEqual(Set(queue.deckDownloads.map(\.id)), ["kept", "gone"])
+
+        try FileManager.default.removeItem(at: gone)
+        queue.sync(with: [kept])
+        XCTAssertNil(queue.records["gone"], "the receipt outlived its file")
+        queue.clearFinished()
+        XCTAssertTrue(queue.deckDownloads.isEmpty, "Clear finished left a card")
+        XCTAssertEqual(queue.status(for: kept), .ready, "Clear finished dropped a receipt the Library uses")
+
+        Thread.sleep(forTimeInterval: 0.1)
+        let relaunched = PhotoExports(journal: journal)
+        relaunched.sync(with: [kept])
+        XCTAssertTrue(relaunched.deckDownloads.isEmpty, "a download from an earlier launch came back to the Deck")
+        XCTAssertEqual(relaunched.completedDownloads.count, 1)
+    }
+
+    @MainActor func testUndecodableJournalIsSetAsideWithoutSavingOlderVideosAgain() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = folder.appendingPathComponent("journal.json")
+        try Data("not json".utf8).write(to: journal)
+        let file = folder.appendingPathComponent("old.mp4")
+        try Data([0]).write(to: file)
+        FileTags.completedVideo(file, id: "old", destination: .both)
+        Thread.sleep(forTimeInterval: 0.1)
+
+        let queue = PhotoExports(journal: journal)
+        XCTAssertTrue(queue.journalError)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journal.appendingPathExtension("unreadable").path))
+        queue.sync(with: [file])
+        XCTAssertEqual(queue.status(for: file), .ready, "a video from before the reset would go to Photos again")
+        XCTAssertNoThrow(try JSONDecoder().decode([String: PhotoExports.Record].self, from: Data(contentsOf: journal)))
+        XCTAssertFalse(canSaveToPhotos(folder.appendingPathComponent("clip.mkv")))
+        XCTAssertTrue(canSaveToPhotos(file))
+    }
+
     private func makeFolder() throws -> URL {
         let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

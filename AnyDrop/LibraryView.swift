@@ -86,7 +86,7 @@ struct LibraryView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search your library…"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    if selecting || store.library.contains(where: isVideo) {
+                    if selecting || store.library.contains(where: canSaveToPhotos) {
                         Button(selecting ? "Done" : "Select") {
                             selecting.toggle()
                             selected.removeAll()
@@ -229,7 +229,7 @@ private struct LibraryCard<Actions: View>: View {
         Group {
             if selecting {
                 Button(action: play) { card }
-                    .disabled(!isVideo(file))
+                    .disabled(!canSaveToPhotos(file))
                     .accessibilityAddTraits(selected ? .isSelected : [])
             } else if isFileOnlyDownload(file) {
                 ShareLink(item: file) { card }
@@ -243,7 +243,7 @@ private struct LibraryCard<Actions: View>: View {
         .accessibilityValue(info.details)
         .accessibilityIdentifier("library.item")
         .overlay(alignment: .bottomTrailing) {
-            if selecting, isVideo(file) {
+            if selecting, canSaveToPhotos(file) {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(Color.tangerineText)
                     .frame(width: 32, height: 32)
@@ -373,6 +373,11 @@ func isVideo(_ file: URL) -> Bool {
 func isFileOnlyDownload(_ file: URL) -> Bool {
     let ext = file.pathExtension.lowercased()
     return Subtitles.isFile(file) || (ext == "mkv" && FileTags.get(BackgroundDownloader.jobTag, of: file) != nil)
+}
+
+/// Photos only takes what AVFoundation reads, and it can't read or convert Matroska or WebM.
+func canSaveToPhotos(_ file: URL) -> Bool {
+    isVideo(file) && !["mkv", "webm"].contains(file.pathExtension.lowercased())
 }
 
 /// The file being played (fullScreenCover needs something Identifiable).

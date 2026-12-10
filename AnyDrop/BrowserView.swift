@@ -10,6 +10,8 @@ struct BrowserView: View {
     /// What the address bar shows: the page's address, or what is being typed.
     @State private var typed = ""
     @FocusState private var typing: Bool
+    /// Go or a picked page keeps the bar's text until the page's address arrives.
+    @State private var submitted = false
     @State private var showsTabs = false
     @State private var showsHistory = false
     @State private var editing: SiteEdit?
@@ -37,6 +39,10 @@ struct BrowserView: View {
                 typing = false
                 showAddress()
             }
+            // Leaving the field without Go puts the page's address back.
+            .onChange(of: typing) {
+                if typing { submitted = false } else if !submitted { showAddress() }
+            }
             .onAppear { tab.wake() }
             .sheet(isPresented: $showsTabs) { TabsView() }
             .sheet(isPresented: $showsHistory) { HistoryView { open($0) } }
@@ -51,6 +57,7 @@ struct BrowserView: View {
     private func open(_ address: String) {
         typing = false
         if let url = URL(string: address) {
+            submitted = true
             typed = address
             browser.tab.open(url)
         }
@@ -86,6 +93,7 @@ struct BrowserView: View {
                 .submitLabel(.go)
                 .focused($typing)
                 .onSubmit {
+                    submitted = WebAddress.url(for: typed) != nil
                     typing = false
                     browser.go(typed)
                 }

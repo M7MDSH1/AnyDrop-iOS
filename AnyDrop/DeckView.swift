@@ -16,7 +16,7 @@ struct DeckView: View {
     var body: some View {
         // Observe both collections here so the active rows and export receipts refresh together.
         let jobs = store.jobs
-        let completed = store.photos.completedDownloads
+        let completed = store.photos.deckDownloads
         let hasDownloads = !jobs.isEmpty || !completed.isEmpty
         NavigationStack {
             ScrollView {
@@ -155,7 +155,7 @@ struct DeckView: View {
         }
     }
 
-    /// The downloads, with Pause all or Resume all when there are several.
+    /// The downloads, with Pause all or Resume all when there are several, and Clear finished.
     private func downloads(jobs: [Job], completed: [PhotoExports.Record]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -167,6 +167,11 @@ struct DeckView: View {
                 } else if jobs.filter({ $0.state == .paused }).count > 1 {
                     Button("Resume all") { store.resumeAll() }
                         .buttonStyle(.pill(.tonal, small: true))
+                }
+                if completed.contains(where: \.status.isFinished) {
+                    Button("Clear finished") { store.photos.clearFinished() }
+                        .buttonStyle(.pill(.tonal, small: true))
+                        .accessibilityIdentifier("deck.clearFinished")
                 }
             }
             ForEach(jobs) { JobCard(job: $0) }

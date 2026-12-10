@@ -98,6 +98,7 @@
 "Unable to update Photos export status" = "تعذّر تحديث حالة التصدير إلى الاستديو";
 "Your downloaded files are still in AnyDrop. Check available storage before retrying." = "ما زالت ملفاتك المنزّلة في AnyDrop. تحقّق من مساحة التخزين المتاحة قبل إعادة المحاولة.";
 "OK" = "موافق";
+"Clear finished" = "مسح المنتهية";
 
 "Show" = "عرض";
 "All" = "الكل";

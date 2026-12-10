@@ -161,7 +161,9 @@ struct SaveToPhotosButton: View {
     @Environment(\.requestMediaExport) private var export
 
     var body: some View {
-        if store.photos.isSaving(file) {
+        if !canSaveToPhotos(file) {
+            EmptyView()
+        } else if store.photos.isSaving(file) {
             Label("Saving to Photos…", systemImage: "photo.on.rectangle")
         } else {
             switch store.photos.status(for: file) {

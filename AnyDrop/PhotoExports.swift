@@ -26,6 +26,9 @@ final class PhotoExports {
     enum Status: String, Codable, Error {
         case ready, queued, submitted, saved, permission, restricted, unsupported, noSpace, interrupted, failed
 
+        /// Nothing left to do: the video is in AnyDrop, or its copy is in Photos.
+        var isFinished: Bool { self == .ready || self == .saved }
+
         var title: LocalizedStringKey {
             switch self {
             case .ready: "Download complete"
@@ -57,6 +60,11 @@ final class PhotoExports {
     @ObservationIgnored private let journal: URL
     @ObservationIgnored private var active = false
     @ObservationIgnored private var journalReadable = true
+    /// Finished downloads from before this launch leave the Deck, and so do those cleared from it.
+    @ObservationIgnored private let launched = Date.now
+    private var cleared: Set<String> = []
+    /// When an undecodable journal was set aside; videos from before then are not saved to Photos again.
+    @ObservationIgnored private var resetAt: Date?
     private var files: [String: URL] = [:]
 
     init(journal: URL = URL.applicationSupportDirectory.appendingPathComponent("PhotoExports.json")) {
@@ -64,6 +72,16 @@ final class PhotoExports {
         do {
             let data = try Data(contentsOf: journal)
             records = try JSONDecoder().decode([String: Record].self, from: data)
+        } catch is DecodingError {
+            // A damaged journal, or one from another version, would block Photos for good: keep it aside, start over.
+            let aside = journal.appendingPathExtension("unreadable")
+            try? FileManager.default.removeItem(at: aside)
+            if (try? FileManager.default.moveItem(at: journal, to: aside)) != nil {
+                resetAt = .now
+            } else {
+                journalReadable = false
+            }
+            journalError = true
         } catch {
             let underlying = error as NSError
             if underlying.domain != NSCocoaErrorDomain ||
@@ -78,6 +96,18 @@ final class PhotoExports {
         records.values.filter { record in
             record.destination != nil && (file(for: record) != nil || record.status == .saved)
         }.sorted { $0.completed > $1.completed }
+    }
+
+    /// What the Deck shows: saves still under way or needing a tap, and what finished since launch until cleared.
+    var deckDownloads: [Record] {
+        completedDownloads.filter { !cleared.contains($0.id) && (!$0.status.isFinished || $0.completed >= launched) }
+    }
+
+    func clearFinished() {
+        cleared.formUnion(deckDownloads.filter(\.status.isFinished).map(\.id))
+        // A receipt whose file is gone is no longer shown, so the journal can forget it.
+        let kept = records.filter { files[$0.key] != nil }
+        if kept.count != records.count { _ = persist(kept) }
     }
 
     func file(for record: Record) -> URL? { files[record.id] }
@@ -97,11 +127,16 @@ final class PhotoExports {
                   let value = FileTags.get(FileTags.downloadDestination, of: file),
                   let destination = DownloadDestination(rawValue: value) else { continue }
             let date = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .now
-            updated[id] = Record(id: id, filename: file.lastPathComponent, completed: date,
-                                 destination: destination, status: destination == .anyDrop ? .ready : .queued)
+            // After a reset nothing says whether an older video already went to Photos, so it waits for a tap.
+            let unknown = resetAt.map { date < $0 } ?? false
+            updated[id] = Record(id: id, filename: file.lastPathComponent, completed: date, destination: destination,
+                                 status: destination == .anyDrop || unknown ? .ready : .queued)
         }
         files = currentFiles
-        if updated.count != records.count { _ = persist(updated) }
+        // Forget receipts whose file is gone, unless the Deck still shows one (a Photos-only save).
+        let shown = Set(deckDownloads.map(\.id))
+        updated = updated.filter { currentFiles[$0.key] != nil || shown.contains($0.key) }
+        if Set(updated.keys) != Set(records.keys) { _ = persist(updated) }
         startNext()
     }
 
@@ -123,7 +158,7 @@ final class PhotoExports {
     }
 
     func request(_ file: URL, convert: Bool = false, retrySubmission: Bool = false) {
-        guard isVideo(file) else { return }
+        guard canSaveToPhotos(file) else { return }
         let identifier = id(of: file) ?? UUID().uuidString
         if id(of: file) == nil { FileTags.set(FileTags.photoExportID, identifier, on: file) }
         guard id(of: file) == identifier else {
