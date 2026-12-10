@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("audioLanguages") private var audioLanguages = false
     @AppStorage("subtitles") private var subtitles = false
+    @AppStorage(DownloadDestination.setting) private var downloadDestination = DownloadDestination.anyDrop
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -35,10 +36,20 @@ struct SettingsView: View {
                         Text("Up to 480p").tag(480)
                     }
                     LabeledContent("Storage", value: storage)
+                    Picker("Download destination", selection: $downloadDestination) {
+                        ForEach(DownloadDestination.allCases, id: \.self) { destination in
+                            Text(destination.title).tag(destination)
+                        }
+                    }
+                    Toggle("Automatically Save Videos to Photos", isOn: Binding(
+                        get: { downloadDestination != .anyDrop },
+                        set: { downloadDestination = $0 ? .both : .anyDrop }
+                    ))
+                    .tint(Color.tangerine)
                 } header: {
                     Text("Downloads")
                 } footer: {
-                    Text("Downloads are in the Files app, under On My iPhone › AnyDrop.")
+                    Text("Videos follow the destination selected when queued. Audio and subtitles stay in Files under On My iPhone › AnyDrop.")
                 }
                 Section {
                     Toggle("Audio languages", isOn: $audioLanguages)

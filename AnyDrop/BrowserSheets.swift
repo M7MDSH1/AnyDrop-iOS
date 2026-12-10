@@ -10,7 +10,7 @@ struct TabsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], spacing: 12) {
                     ForEach(browser.tabs) { tab in
                         TabCard(tab: tab, current: tab === browser.tab) {
                             browser.select(tab)

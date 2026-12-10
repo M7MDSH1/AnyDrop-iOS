@@ -10,9 +10,12 @@ struct BrowserView: View {
     /// What the address bar shows: the page's address, or what is being typed.
     @State private var typed = ""
     @FocusState private var typing: Bool
+    /// Go or a picked page keeps the bar's text until the page's address arrives.
+    @State private var submitted = false
     @State private var showsTabs = false
     @State private var showsHistory = false
     @State private var editing: SiteEdit?
+    @State private var wide = false
 
     var body: some View {
         let tab = browser.tab
@@ -20,11 +23,26 @@ struct BrowserView: View {
             .overlay { cover(tab) }
             .overlay(alignment: .top) { translateCard(tab) }
             .overlay(alignment: .bottom) { toast }
-            .safeAreaInset(edge: .top, spacing: 0) { addressBar(tab) }
-            .safeAreaInset(edge: .bottom, spacing: 0) { controls(tab) }
+            .safeAreaInset(edge: .top, spacing: 0) { topBar(tab) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !wide {
+                    controls(tab)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.page)
+                }
+            }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 560 } action: { wide = $0 }
             .background(.page)
             .onChange(of: tab.address, initial: true) { showAddress() }
-            .onChange(of: typing) { showAddress() }
+            .onChange(of: tab.id) {
+                typing = false
+                showAddress()
+            }
+            // Leaving the field without Go puts the page's address back.
+            .onChange(of: typing) {
+                if typing { submitted = false } else if !submitted { showAddress() }
+            }
             .onAppear { tab.wake() }
             .sheet(isPresented: $showsTabs) { TabsView() }
             .sheet(isPresented: $showsHistory) { HistoryView { open($0) } }
@@ -38,10 +56,31 @@ struct BrowserView: View {
     /// Opens a page from the history or the start page in the tab on screen.
     private func open(_ address: String) {
         typing = false
-        if let url = URL(string: address) { browser.tab.open(url) }
+        if let url = URL(string: address) {
+            submitted = true
+            typed = address
+            browser.tab.open(url)
+        }
     }
 
-    /// The address pill, with Reload or Stop, and the page's progress along its bottom edge.
+    private func topBar(_ tab: BrowserTab) -> some View {
+        HStack(spacing: 6) {
+            addressBar(tab)
+                .frame(maxWidth: .infinity)
+            if wide { controls(tab) }
+        }
+        .padding(.horizontal, wide ? 12 : 16)
+        .padding(.vertical, wide ? 2 : 8)
+        .background(.page)
+        .overlay(alignment: .bottom) {
+            if tab.loading, !tab.onStart {
+                ProgressView(value: tab.progress)
+                    .tint(Color.tangerine)
+            }
+        }
+    }
+
+    /// The address pill, with Reload or Stop.
     private func addressBar(_ tab: BrowserTab) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
@@ -53,7 +92,11 @@ struct BrowserView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.go)
                 .focused($typing)
-                .onSubmit { browser.go(typed) }
+                .onSubmit {
+                    submitted = WebAddress.url(for: typed) != nil
+                    typing = false
+                    browser.go(typed)
+                }
                 .accessibilityIdentifier("browse.address")
             if typing, !typed.isEmpty {
                 Button("Clear", systemImage: "xmark.circle.fill") { typed = "" }
@@ -76,40 +119,34 @@ struct BrowserView: View {
         .frame(minHeight: 48)
         .background(.field, in: .capsule)
         .overlay { Capsule().strokeBorder(.hairline) }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.page)
-        .overlay(alignment: .bottom) {
-            if tab.loading, !tab.onStart {
-                ProgressView(value: tab.progress)
-                    .tint(Color.tangerine)
-            }
-        }
     }
 
     /// Back, Forward, Download, the tabs and the menu.
     private func controls(_ tab: BrowserTab) -> some View {
-        HStack(spacing: 4) {
+        let download = {
+            guard let page = tab.page else { return }
+            store.screen = .deck
+            store.look(page.absoluteString)
+        }
+        return HStack(spacing: 4) {
             iconButton("Back", "chevron.backward") { tab.back() }
                 .disabled(!tab.canGoBackward)
             iconButton("Forward", "chevron.forward") { tab.webView.goForward() }
                 .disabled(!tab.canGoForward || tab.onStart)
-            Button {
-                guard let page = tab.page else { return }
-                store.screen = .deck
-                store.look(page.absoluteString)
-            } label: {
-                Label("Download", systemImage: "arrow.down.to.line")
+            Group {
+                if wide {
+                    iconButton("Download", "arrow.down.to.line", action: download)
+                        .foregroundStyle(Color.tangerineText)
+                } else {
+                    Button("Download", systemImage: "arrow.down.to.line", action: download)
+                        .buttonStyle(.pill())
+                }
             }
-            .buttonStyle(.pill())
             .disabled(tab.page == nil)
             .accessibilityIdentifier("browse.download")
             tabsButton
             menu(tab)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.page)
     }
 
     /// How many tabs there are; opens the tab list.
@@ -349,7 +386,7 @@ private struct StartPage: View {
                     Spacer(minLength: 0)
                 }
                 VStack(spacing: 14) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4),
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8, alignment: .top)],
                               spacing: 16) {
                         ForEach(Array(browser.sites.enumerated()), id: \.offset) { index, site in
                             SiteTile(name: site.name) { open(site.url) }

@@ -14,6 +14,13 @@ enum FileTags {
     static let creator = "creator"
     /// The name of the video's subtitles in Subtitles.folder.
     static let subtitles = "subtitles"
+    static let photoExportID = "photo-export-id"
+    static let downloadDestination = "download-destination"
+
+    static func completedVideo(_ temporary: URL, id: String, destination: DownloadDestination) {
+        set(photoExportID, id, on: temporary)
+        set(downloadDestination, destination.rawValue, on: temporary)
+    }
 
     static func set(_ name: String, _ value: String?, on file: URL) {
         guard let value, !value.isEmpty else { return }
@@ -46,6 +53,8 @@ enum Subtitles {
     }
 
     static let folder = URL.applicationSupportDirectory.appendingPathComponent("Subtitles", isDirectory: true)
+
+    static func isFile(_ file: URL) -> Bool { ["srt", "vtt"].contains(file.pathExtension.lowercased()) }
 
     /// Keeps [file], from a download, as [video]'s subtitles.
     static func keep(_ file: URL, for video: URL) {

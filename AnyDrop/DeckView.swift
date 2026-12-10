@@ -4,23 +4,46 @@ import SwiftUI
 /// download.
 struct DeckView: View {
     @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var wide = false
+
+    private var showsLookup: Bool {
+        if case .none = store.lookup { return false }
+        return true
+    }
 
     var body: some View {
+        // Observe both collections here so the active rows and export receipts refresh together.
+        let jobs = store.jobs
+        let completed = store.photos.deckDownloads
+        let hasDownloads = !jobs.isEmpty || !completed.isEmpty
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     linkField
-                    lookupView
-                    if !store.jobs.isEmpty { downloads }
+                    let sideBySide = wide && !dynamicType.isAccessibilitySize && showsLookup && hasDownloads
+                    let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                        : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
+                    layout {
+                        lookupView(showEmpty: !hasDownloads)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if hasDownloads {
+                            downloads(jobs: jobs, completed: completed)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
                 .padding(16)
             }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 620 } action: { wide = $0 }
             .scrollDismissesKeyboard(.interactively)
             .background(.page)
             // Like the Android app, the Deck is headed by the app's name.
             .navigationTitle(Text(verbatim: "AnyDrop"))
             // A tap when a download lands in the library.
             .sensoryFeedback(trigger: store.library.count) { old, new in new > old ? .success : nil }
+            .mediaExportPresentation()
             .alert("Already downloaded", isPresented: asking, presenting: store.duplicate) { duplicate in
                 Button("Replace") { store.replace(duplicate) }
                 Button("Download anyway") { store.downloadAgain(duplicate) }
@@ -77,10 +100,10 @@ struct DeckView: View {
         Task { @MainActor in store.look(strings.first ?? "") }
     }
 
-    @ViewBuilder private var lookupView: some View {
+    @ViewBuilder private func lookupView(showEmpty: Bool) -> some View {
         switch store.lookup {
         case .none:
-            if store.jobs.isEmpty {
+            if showEmpty {
                 VStack(spacing: 12) {
                     AppMark()
                     Text("Paste a link, or type a name").font(.title3.weight(.semibold))
@@ -90,7 +113,7 @@ struct DeckView: View {
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 72)
+                .padding(.top, verticalSizeClass == .compact ? 12 : 72)
             }
         case .looking(let text):
             HStack(spacing: 12) {
@@ -132,22 +155,63 @@ struct DeckView: View {
         }
     }
 
-    /// The downloads, with Pause all or Resume all when there are several.
-    private var downloads: some View {
+    /// The downloads, with Pause all or Resume all when there are several, and Clear finished.
+    private func downloads(jobs: [Job], completed: [PhotoExports.Record]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Downloads").font(.title3.weight(.bold))
                 Spacer(minLength: 8)
-                if store.jobs.filter({ $0.state == .waiting || $0.state == .downloading }).count > 1 {
+                if jobs.filter({ $0.state == .waiting || $0.state == .downloading }).count > 1 {
                     Button("Pause all") { store.pauseAll() }
                         .buttonStyle(.pill(.tonal, small: true))
-                } else if store.jobs.filter({ $0.state == .paused }).count > 1 {
+                } else if jobs.filter({ $0.state == .paused }).count > 1 {
                     Button("Resume all") { store.resumeAll() }
                         .buttonStyle(.pill(.tonal, small: true))
                 }
+                if completed.contains(where: \.status.isFinished) {
+                    Button("Clear finished") { store.photos.clearFinished() }
+                        .buttonStyle(.pill(.tonal, small: true))
+                        .accessibilityIdentifier("deck.clearFinished")
+                }
             }
-            ForEach(store.jobs) { JobCard(job: $0) }
+            ForEach(jobs) { JobCard(job: $0) }
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(completed) { record in
+                    completedDownload(record)
+                }
+            }
         }
+    }
+
+    private func completedDownload(_ record: PhotoExports.Record) -> some View {
+        let file = store.photos.file(for: record)
+        let name = file.map(title(of:)) ?? URL(fileURLWithPath: record.filename).deletingPathExtension().lastPathComponent
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(name)
+                .font(.headline)
+                .lineLimit(2)
+            Group {
+                if let file, record.status != .ready {
+                    PhotoExportStatus(file: file)
+                } else {
+                    Text(record.status.title)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.muted)
+            if let file {
+                SaveToPhotosButton(file: file)
+                    .buttonStyle(.borderless)
+                Menu {
+                    SaveToFilesActions(file: file)
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .card()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("deck.download.\(name)")
     }
 }
 
@@ -195,7 +259,7 @@ private struct ChoicesCard: View {
                 }
             }
             Text("Quality").sectionLabel()
-            VStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 8)], spacing: 8) {
                 ForEach(Array(found.choices.enumerated()), id: \.offset) { index, choice in
                     Button {
                         picked = index
@@ -307,7 +371,7 @@ private struct EntriesCard: View {
                 }
                 .buttonStyle(.pill(.tonal, small: true))
             }
-            LazyVStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 8)], spacing: 8) {
                 ForEach(found.entries) { entry in
                     Button {
                         if picked.contains(entry.id) {

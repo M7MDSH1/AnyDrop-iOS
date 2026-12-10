@@ -8,6 +8,7 @@ final class BackgroundDownloadTests: XCTestCase {
         XCTAssertEqual(url.query, "signature=a%2Fb")
         XCTAssertNotNil(BackgroundDownloader.directURL("https://example.com/test.mkv"))
         XCTAssertNotNil(BackgroundDownloader.directURL("https://example.com/test.srt"))
+        XCTAssertNotNil(BackgroundDownloader.directURL("https://example.com/test.vtt"))
         XCTAssertNil(BackgroundDownloader.directURL("https://example.com/test.m3u8"))
         XCTAssertNil(BackgroundDownloader.directURL("https://example.com/test.mpd"))
         XCTAssertNil(BackgroundDownloader.directURL("https://example.com/watch"))

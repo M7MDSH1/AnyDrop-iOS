@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// AnyDrop the way a person uses it, on the test media CI serves at FIXTURE_HTTP_BASE.
 /// Screenshots are kept for the CI artifacts.
@@ -7,6 +8,66 @@ final class AppUITests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    func testLandscapeKeepsDeckResultsAndBrowserAddress() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-appearance", "1"]
+        app.launch()
+        defer { XCUIDevice.shared.orientation = .portrait }
+
+        let link = "\(base)/dash/manifest.mpd"
+        type(app, link)
+        waitForChoices(app)
+        let choice = app.buttons["choice.1"]
+        choice.tap()
+        keepScreenshot(app, "portrait-deck")
+        let orientations: [UIDeviceOrientation] = [.landscapeLeft, .landscapeRight, .portrait]
+        for orientation in orientations {
+            rotate(app, to: orientation)
+            XCTAssertEqual(app.textFields["deck.link"].value as? String, link)
+            XCTAssertTrue(choice.isSelected)
+            if orientation != .portrait { keepScreenshot(app, "deck-\(orientation.rawValue)") }
+        }
+
+        app.tabBars.buttons["Browser"].tap()
+        let address = app.textFields["browse.address"]
+        address.tap()
+        if app.buttons["Clear"].exists { app.buttons["Clear"].tap() }
+        address.typeText("example.org/draft")
+        rotate(app, to: .landscapeRight)
+        XCTAssertEqual(address.value as? String, "example.org/draft")
+    }
+
+    func testPhotoDestinations() {
+        let app = XCUIApplication()
+        for destination in ["anyDrop", "both", "photos"] {
+            app.launchArguments = ["-downloadDestination", destination]
+            app.launch()
+            let name = "photo-\(destination.lowercased())-\(UUID().uuidString.lowercased())"
+            type(app, "\(base)/photos-test/\(name).mp4")
+            waitForChoices(app)
+            download(app, choice: 0)
+
+            let completed = app.descendants(matching: .any)["deck.download.\(name)"]
+            XCTAssertTrue(completed.waitForExistence(timeout: 90))
+            if destination == "anyDrop" {
+                XCTAssertTrue(completed.buttons["Save to Photos"].isHittable)
+            } else {
+                XCTAssertTrue(completed.staticTexts["Saved to Photos"].waitForExistence(timeout: 30))
+                keepScreenshot(app, "photos-\(destination)")
+            }
+
+            app.tabBars.buttons["Library"].tap()
+            let item = libraryItem(app, name)
+            if destination == "photos" {
+                XCTAssertFalse(item.exists, "the Photos-only export kept its internal video")
+            } else {
+                XCTAssertTrue(item.waitForExistence(timeout: 10), "the local video is missing")
+            }
+            app.terminate()
+        }
     }
 
     func testDirectSubtitleFromDeckReachesLibrary() throws {
@@ -42,6 +103,10 @@ final class AppUITests: XCTestCase {
         library.tap()
         XCTAssertTrue(libraryItem(app, "AnyDrop test page").waitForExistence(timeout: 120), "never reached the library")
         keepScreenshot(app, "ar-3-library")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        rotate(app, to: .landscapeLeft)
+        XCTAssertTrue(libraryItem(app, "AnyDrop test page").isHittable)
+        keepScreenshot(app, "ar-4-library-landscape")
     }
 
     /// "Sound only" lands in the library, is renamed there, and plays in the Audio tab.
@@ -311,11 +376,15 @@ final class AppUITests: XCTestCase {
 
         let bar = app.progressIndicators.firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 30), "no progress shown")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        rotate(app, to: .landscapeRight)
+        XCTAssertTrue(bar.exists)
         keepScreenshot(app, "5-downloading")
         app.buttons["Pause"].tap()
         let resume = app.buttons["Resume"]
         XCTAssertTrue(resume.waitForExistence(timeout: 20), "it didn't pause")
         keepScreenshot(app, "6-paused")
+        rotate(app, to: .portrait)
 
         app.terminate()
         app.launch()
@@ -472,11 +541,33 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(line.waitForExistence(timeout: 30), "no subtitles in the player")
         keepScreenshot(app, "22-subtitles")
 
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.buttons["player.fullScreen"].tap()
+        let exitFullScreen = app.buttons["player.exitFullScreen"]
+        XCTAssertTrue(exitFullScreen.waitForExistence(timeout: 10))
+        rotate(app, to: .landscapeLeft)
+        XCTAssertTrue(line.exists)
+        XCTAssertTrue(exitFullScreen.isHittable)
+        keepScreenshot(app, "fullscreen-landscape-subtitles")
+        exitFullScreen.tap()
+        XCTAssertTrue(app.buttons["player.fullScreen"].waitForExistence(timeout: 10))
+        XCTAssertTrue(line.exists)
+        rotate(app, to: .portrait)
+
         app.buttons["Listen (sound only)"].tap()
         app.tabBars.buttons["Audio"].tap()
         let now = app.descendants(matching: .any)["audio.now"]
         XCTAssertTrue(now.waitForExistence(timeout: 10), "Listen didn't go on in Audio")
         XCTAssertTrue(now.label.hasPrefix("AnyDrop subtitles page"), now.label)
+    }
+
+    private func rotate(_ app: XCUIApplication, to orientation: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = orientation
+        let shape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = app.windows.firstMatch.frame
+            return !frame.isEmpty && (orientation.isLandscape ? frame.width > frame.height : frame.height > frame.width)
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [shape], timeout: 10), .completed, "interface did not rotate to \(orientation)")
     }
 
     /// Waits until [query] finds [count] elements.
@@ -526,7 +617,9 @@ final class AppUITests: XCTestCase {
     }
 
     private func keepScreenshot(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        // The screen capture uses display bounds after rotation on the simulator.
+        let screenshot = XCUIDevice.shared.orientation.isLandscape ? XCUIScreen.main.screenshot() : app.screenshot()
+        let shot = XCTAttachment(screenshot: screenshot)
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
