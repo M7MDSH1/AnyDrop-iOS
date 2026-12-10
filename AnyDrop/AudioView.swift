@@ -68,6 +68,7 @@ struct AudioView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .mediaExportPresentation()
             .background(.page)
             .overlay {
                 if shelf == .songs, songs.isEmpty {
@@ -185,6 +186,7 @@ struct AudioView: View {
         if let playlist {
             Button("Remove from playlist", systemImage: "minus.circle") { store.remove(song, from: playlist.id) }
         }
+        SaveToFilesActions(file: song)
         ShareLink(item: song)
         Button("Delete", systemImage: "trash", role: .destructive) { deletingSong = song }
     }

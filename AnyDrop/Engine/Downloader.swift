@@ -160,13 +160,14 @@ enum Downloader {
     static func download(
         _ link: String, _ choice: Choice, title: String, into folder: URL, id: String = UUID().uuidString,
         item: Int? = nil, cookies: URL? = nil, voice: String? = nil, subtitles: String? = nil, keepPartial: Bool = false,
+        location: DownloadDestination? = nil,
         joining: @escaping @MainActor () -> Void = {}
     ) async throws -> URL {
         let work = workFolder(id)
         do {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             let output = try await download(link, choice, title: title, into: folder, id: id, item: item,
-                                            cookies: cookies, voice: voice, subtitles: subtitles, in: work,
+                                            cookies: cookies, voice: voice, subtitles: subtitles, location: location, in: work,
                                             joining: joining)
             try? FileManager.default.removeItem(at: work)
             return output
@@ -201,7 +202,7 @@ enum Downloader {
 
     private static func download(
         _ link: String, _ choice: Choice, title: String, into folder: URL, id: String, item: Int?, cookies: URL?,
-        voice: String?, subtitles: String?, in work: URL, joining: @escaping @MainActor () -> Void
+        voice: String?, subtitles: String?, location: DownloadDestination?, in work: URL, joining: @escaping @MainActor () -> Void
     ) async throws -> URL {
         var argument: [String: Any] = ["id": id, "url": link, "outdir": work.path, "format": choice.format]
         if let size = choice.size { argument["size"] = size }
@@ -239,6 +240,9 @@ enum Downloader {
             result = only
         }
         let output = destination(for: title.isEmpty ? reply.title ?? "" : title, ext: result.pathExtension, in: folder)
+        if let location, !choice.isAudio, isVideo(output) {
+            FileTags.completedVideo(result, id: id, destination: location)
+        }
         try FileManager.default.moveItem(at: result, to: output)
         FileTags.set(FileTags.source, link, on: output)
         FileTags.set(FileTags.item, item.map(String.init), on: output)

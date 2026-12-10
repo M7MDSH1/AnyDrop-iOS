@@ -8,6 +8,8 @@ struct DeckView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var wide = false
 
+    private var hasDownloads: Bool { !store.jobs.isEmpty || !store.photos.completedDownloads.isEmpty }
+
     private var showsLookup: Bool {
         if case .none = store.lookup { return false }
         return true
@@ -18,13 +20,13 @@ struct DeckView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     linkField
-                    let sideBySide = wide && !dynamicType.isAccessibilitySize && showsLookup && !store.jobs.isEmpty
+                    let sideBySide = wide && !dynamicType.isAccessibilitySize && showsLookup && hasDownloads
                     let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
                         : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
                     layout {
                         lookupView
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if !store.jobs.isEmpty {
+                        if hasDownloads {
                             downloads
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -39,6 +41,7 @@ struct DeckView: View {
             .navigationTitle(Text(verbatim: "AnyDrop"))
             // A tap when a download lands in the library.
             .sensoryFeedback(trigger: store.library.count) { old, new in new > old ? .success : nil }
+            .mediaExportPresentation()
             .alert("Already downloaded", isPresented: asking, presenting: store.duplicate) { duplicate in
                 Button("Replace") { store.replace(duplicate) }
                 Button("Download anyway") { store.downloadAgain(duplicate) }
@@ -98,7 +101,7 @@ struct DeckView: View {
     @ViewBuilder private var lookupView: some View {
         switch store.lookup {
         case .none:
-            if store.jobs.isEmpty {
+            if !hasDownloads {
                 VStack(spacing: 12) {
                     AppMark()
                     Text("Paste a link, or type a name").font(.title3.weight(.semibold))
@@ -152,7 +155,7 @@ struct DeckView: View {
 
     /// The downloads, with Pause all or Resume all when there are several.
     private var downloads: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Downloads").font(.title3.weight(.bold))
                 Spacer(minLength: 8)
@@ -165,7 +168,41 @@ struct DeckView: View {
                 }
             }
             ForEach(store.jobs) { JobCard(job: $0) }
+            ForEach(store.photos.completedDownloads) { record in
+                completedDownload(record)
+            }
         }
+    }
+
+    private func completedDownload(_ record: PhotoExports.Record) -> some View {
+        let file = store.photos.file(for: record)
+        let name = file.map(title(of:)) ?? URL(fileURLWithPath: record.filename).deletingPathExtension().lastPathComponent
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(name)
+                .font(.headline)
+                .lineLimit(2)
+            Group {
+                if let file, record.status != .ready {
+                    PhotoExportStatus(file: file)
+                } else {
+                    Text(record.status.title)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.muted)
+            if let file {
+                SaveToPhotosButton(file: file)
+                    .buttonStyle(.borderless)
+                Menu {
+                    SaveToFilesActions(file: file)
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .card()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("deck.download.\(name)")
     }
 }
 

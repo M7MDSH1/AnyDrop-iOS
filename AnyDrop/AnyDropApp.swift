@@ -54,6 +54,12 @@ struct AnyDropApp: App {
             } message: { release in
                 Text("AnyDrop \(release.version) is ready. You have \(updates.version).")
             }
+            .alert("Unable to update Photos export status", isPresented: Binding(
+                get: { store.photos.journalError }, set: { store.photos.journalError = $0 })) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Your downloaded files are still in AnyDrop. Check available storage before retrying.")
+                }
             .onOpenURL { store.open($0) }
             .onChange(of: phase, initial: true) {
                 store.setActive(phase == .active)

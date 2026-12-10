@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// A download that is waiting, running, paused or failed. Finished downloads are files in the library.
+/// A download that is waiting, running, paused or failed.
 @Observable
 final class Job: Identifiable {
     enum State: Equatable {
@@ -19,6 +19,7 @@ final class Job: Identifiable {
         let item: Int?
         let voice: String?
         let subtitles: String?
+        let destination: DownloadDestination?
     }
 
     let id: String
@@ -30,12 +31,13 @@ final class Job: Identifiable {
     /// The language of its sound, and of the subtitles kept with it (Settings › Media).
     let voice: String?
     let subtitles: String?
+    let destination: DownloadDestination
     var state = State.waiting
     var bytes: Int64 = 0
     var total: Int64?
 
     init(link: String, title: String, choice: Choice, item: Int? = nil, voice: String? = nil, subtitles: String? = nil,
-         id: String = UUID().uuidString) {
+         id: String = UUID().uuidString, destination: DownloadDestination = .current) {
         self.id = id
         self.link = link
         self.title = title
@@ -43,17 +45,19 @@ final class Job: Identifiable {
         self.item = item
         self.voice = voice
         self.subtitles = subtitles
+        self.destination = destination
     }
 
     /// One kept from before AnyDrop was closed: paused, to go on from where it stopped.
     convenience init(_ saved: Saved) {
         self.init(link: saved.link, title: saved.title, choice: saved.choice, item: saved.item, voice: saved.voice,
-                  subtitles: saved.subtitles, id: saved.id)
+                  subtitles: saved.subtitles, id: saved.id, destination: saved.destination ?? .anyDrop)
         state = .paused
     }
 
     var saved: Saved {
-        Saved(id: id, link: link, title: title, choice: choice, item: item, voice: voice, subtitles: subtitles)
+        Saved(id: id, link: link, title: title, choice: choice, item: item, voice: voice, subtitles: subtitles,
+              destination: destination)
     }
 }
 
@@ -93,6 +97,7 @@ final class Store {
     var voice: String?
     var subtitleLanguage: String?
     var library: [URL] = []
+    let photos = PhotoExports()
     /// The Audio tab's playlists, in the order they were made.
     private(set) var playlists: [Playlist] = []
     @ObservationIgnored private var running: (job: Job, task: Task<Void, Never>)?
@@ -110,10 +115,12 @@ final class Store {
         Downloader.discardAll(but: Set(saved.map(\.id)))
         playlists = UserDefaults.standard.data(forKey: "playlists")
             .flatMap { try? JSONDecoder().decode([Playlist].self, from: $0) } ?? []
+        photos.libraryChanged = { [weak self] in self?.reloadLibrary() }
         if let backgroundDownloads {
             restoring = true
             reloadLibrary()
             let completed = Set(library.compactMap { FileTags.get(BackgroundDownloader.jobTag, of: $0) })
+                .union(photos.completedDownloads.map(\.id))
             jobs.removeAll { completed.contains($0.id) }
             backgroundDownloads.receive = { [weak self] task, event in self?.receive(task, event: event) }
             Task { await restoreBackgroundDownloads(backgroundDownloads) }
@@ -149,7 +156,7 @@ final class Store {
                         ? .failed(link: link, message: String(localized: "No YouTube results for “\(link)”."))
                         : .found(found)
                 } else if self.backgroundDownloads != nil, let url = BackgroundDownloader.directURL(link),
-                          url.pathExtension.lowercased() == "srt" {
+                          Subtitles.isFile(url) {
                     // A standalone subtitle is a file, rather than a video with selectable tracks.
                     result = .found(Found(link: link, title: url.deletingPathExtension().lastPathComponent,
                                           thumbnail: nil, choices: [.best(upTo: 0)]))
@@ -299,6 +306,7 @@ final class Store {
             reloadLibrary()
             runNext()
         }
+        photos.setActive(active)
     }
 
     func handleBackgroundEvents(completion: @escaping () -> Void) {
@@ -308,7 +316,7 @@ final class Store {
     private func nativeURL(for job: Job) -> URL? {
         guard !job.choice.isAudio, job.item == nil, job.voice == nil, job.subtitles == nil,
               !Downloader.hasWork(job.id), let url = BackgroundDownloader.directURL(job.link),
-              url.pathExtension.lowercased() == "srt" || !SignIns.hasKnownCookies(for: url) else { return nil }
+              Subtitles.isFile(url) || !SignIns.hasKnownCookies(for: url) else { return nil }
         return url
     }
 
@@ -346,6 +354,7 @@ final class Store {
                 FileTags.set(FileTags.source, job.link, on: location)
                 FileTags.set(FileTags.page, job.link, on: location)
                 let output = Downloader.destination(for: job.title, ext: ext, in: Self.folder)
+                if isVideo(output) { FileTags.completedVideo(location, id: id, destination: job.destination) }
                 try FileManager.default.moveItem(at: location, to: output)
                 jobs.removeAll { $0 === job }
                 reloadLibrary()
@@ -357,7 +366,7 @@ final class Store {
             let code = (error as? URLError)?.code
             if code == .cancelled {
                 if current, job.state != .waiting { job.state = .paused }
-            } else if current, active, URL(string: job.link)?.pathExtension.lowercased() != "srt",
+            } else if current, active, URL(string: job.link).map(Subtitles.isFile) != true,
                       code == .badServerResponse || code == .cannotDecodeContentData || code == .userAuthenticationRequired {
                 // Cookies and site-specific requests are still the legacy engine's responsibility.
                 native = nil
@@ -396,7 +405,7 @@ final class Store {
         do {
             _ = try await Downloader.download(job.link, job.choice, title: job.title, into: Self.folder, id: job.id,
                                               item: job.item, cookies: cookies, voice: job.voice,
-                                              subtitles: job.subtitles, keepPartial: true) {
+                                              subtitles: job.subtitles, keepPartial: true, location: job.destination) {
                 job.state = .joining
             }
             jobs.removeAll { $0 === job }
@@ -426,6 +435,7 @@ final class Store {
             return (file, values.creationDate ?? .distantPast)
         }
         library = dated.sorted { $0.1 > $1.1 }.map { $0.0 }
+        photos.sync(with: library)
     }
 
     func delete(_ file: URL) {

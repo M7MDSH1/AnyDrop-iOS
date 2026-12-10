@@ -39,7 +39,7 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
     static func directURL(_ link: String) -> URL? {
         guard let url = URL(string: link), url.scheme?.lowercased() == "https", url.host != nil,
               url.user == nil, url.password == nil,
-              ["mp4", "mkv", "srt"].contains(url.pathExtension.lowercased()) else { return nil }
+              ["mp4", "mkv"].contains(url.pathExtension.lowercased()) || Subtitles.isFile(url) else { return nil }
         return url
     }
 
