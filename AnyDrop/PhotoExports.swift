@@ -179,6 +179,7 @@ final class PhotoExports {
     }
 
     private func export(_ record: Record, file: URL) async -> Bool {
+        guard id(of: file) == record.id else { return change(record, to: .failed) }
         let scratch = URL.temporaryDirectory.appendingPathComponent("photo-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
         do {
@@ -206,7 +207,7 @@ final class PhotoExports {
 
     private func removeExportedOriginal(_ record: Record) {
         guard record.status == .saved, record.destination == .photos, !record.convert,
-              let file = file(for: record) else { return }
+              let file = file(for: record), id(of: file) == record.id else { return }
         do {
             try FilesExport.keepSubtitle(of: file)
             try FileManager.default.removeItem(at: file)
@@ -250,6 +251,7 @@ final class PhotoExports {
         let preset = convert ? AVAssetExportPresetHighestQuality : AVAssetExportPresetPassthrough
         guard let session = AVAssetExportSession(asset: asset, presetName: preset),
               session.supportedFileTypes.contains(.mp4) else { throw Status.unsupported }
+        session.metadata = (try? await asset.load(.metadata)) ?? []
         let output = scratch.appendingPathComponent(file.deletingPathExtension().lastPathComponent).appendingPathExtension("mp4")
         try await session.export(to: output, as: .mp4)
         if convert {

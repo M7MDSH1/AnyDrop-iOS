@@ -8,7 +8,7 @@ Manual Photos export is available in Deck downloads, Library menus and video det
 
 Native-compatible MP4, MOV and M4V are saved with their original encoding. Other AVFoundation-readable media may be remuxed losslessly. An explicit conversion uses the highest-quality native MP4 preset and checks output dimensions before saving. If AVFoundation cannot decode the source, conversion is unavailable. Photos manages its own local availability and iCloud storage optimization.
 
-**Save to Files** uses the system picker for video, audio and subtitle files. An attached SRT or VTT can be exported separately or together with its video using matching base names. Subtitle tracks saved by AnyDrop remain sidecar files. The app does not mux or burn captions into the Photos export.
+**Save to Files** uses the system picker for video, audio and subtitle files. An attached SRT or VTT can be exported separately or together with its video using matching base names. Newly downloaded subtitles stay as sidecar files and can be exported through Files.
 
 ## Physical iPhone validation pending
 

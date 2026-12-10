@@ -74,6 +74,20 @@ final class PhotoExportTests: XCTestCase {
         }
     }
 
+    func testFilesPickerSnapshotSurvivesRemovalOfSource() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("clip.mp4")
+        let bytes = Data([1, 2, 3])
+        try bytes.write(to: file)
+        let export = try FilesExport(file: file)
+        defer { export.cleanUp() }
+        try FileManager.default.removeItem(at: file)
+        let snapshot = try XCTUnwrap(export.urls.first)
+        XCTAssertEqual(snapshot.lastPathComponent, "clip.mp4")
+        XCTAssertEqual(try Data(contentsOf: snapshot), bytes)
+    }
+
     private func makeFolder() throws -> URL {
         let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

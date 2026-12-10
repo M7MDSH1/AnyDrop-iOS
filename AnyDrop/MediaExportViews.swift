@@ -4,31 +4,36 @@ import UIKit
 struct FilesExport: Identifiable {
     let id = UUID()
     let urls: [URL]
-    let scratch: URL?
+    let scratch: URL
 
     init(file: URL, includeVideo: Bool = true, includeSubtitle: Bool = false) throws {
-        var files = includeVideo ? [file] : []
-        var folder: URL?
-        if includeSubtitle, let source = Subtitles.file(of: file) {
-            let scratch = URL.temporaryDirectory.appendingPathComponent("files-\(id.uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-            let subtitle = Self.namedSubtitle(source, for: file, in: scratch)
-            do {
-                try FileManager.default.copyItem(at: source, to: subtitle)
-            } catch {
-                try? FileManager.default.removeItem(at: scratch)
-                throw error
+        let folder = URL.temporaryDirectory.appendingPathComponent("files-\(id.uuidString)", isDirectory: true)
+        let manager = FileManager.default
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        var files: [URL] = []
+        do {
+            if includeVideo {
+                let snapshot = folder.appendingPathComponent(file.lastPathComponent)
+                // A Photos-only save can remove the library file while the picker is open.
+                try manager.linkItem(at: file, to: snapshot)
+                files.append(snapshot)
             }
-            folder = scratch
-            files.append(subtitle)
+            if includeSubtitle, let source = Subtitles.file(of: file) {
+                let subtitle = Self.namedSubtitle(source, for: file, in: folder)
+                try manager.copyItem(at: source, to: subtitle)
+                files.append(subtitle)
+            }
+            guard !files.isEmpty else { throw CocoaError(.fileNoSuchFile) }
+        } catch {
+            try? manager.removeItem(at: folder)
+            throw error
         }
-        guard !files.isEmpty else { throw CocoaError(.fileNoSuchFile) }
         urls = files
         scratch = folder
     }
 
     func cleanUp() {
-        if let scratch { try? FileManager.default.removeItem(at: scratch) }
+        try? FileManager.default.removeItem(at: scratch)
     }
 
     /// Keep the subtitle visible in AnyDrop after removing a Photos-only video.
