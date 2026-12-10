@@ -11,6 +11,8 @@ struct EditView: View {
 
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @State private var wide = false
     @State private var player = AVPlayer()
     @State private var track: AVAssetTrack?
     @State private var length = 0.0
@@ -48,25 +50,32 @@ struct EditView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                let sideBySide = wide && !dynamicType.isAccessibilitySize
+                let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                layout {
                     VideoPlayer(player: player)
                         .aspectRatio(16 / 9, contentMode: .fit)
+                        .frame(width: sideBySide ? 250 : nil)
                         .clipShape(.rect(cornerRadius: 16))
                         .accessibilityHidden(true)
-                    if compress {
-                        compressOptions
-                    } else {
-                        editOptions
+                    VStack(alignment: .leading, spacing: 16) {
+                        if compress {
+                            compressOptions
+                        } else {
+                            editOptions
+                        }
+                        if let failure {
+                            Text(failure)
+                                .font(.subheadline)
+                                .foregroundStyle(.red)
+                        }
+                        saveButton
                     }
-                    if let failure {
-                        Text(failure)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                    }
-                    saveButton
                 }
                 .padding(16)
             }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 620 } action: { wide = $0 }
             .background(.page)
             .navigationTitle(Text(screenTitle))
             .navigationBarTitleDisplayMode(.inline)

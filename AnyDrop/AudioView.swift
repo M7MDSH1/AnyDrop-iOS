@@ -15,6 +15,7 @@ struct AudioView: View {
 
     @Environment(Store.self) private var store
     @Environment(Jukebox.self) private var jukebox
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var query = ""
     @State private var shelf = Shelf.songs
     /// The playlist open in the Playlists view.
@@ -105,6 +106,7 @@ struct AudioView: View {
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search songs…"))
             .navigationTitle("Audio")
+            .navigationBarTitleDisplayMode(verticalSizeClass == .compact ? .inline : .automatic)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if jukebox.current != nil { NowPlayingBar() }
             }
@@ -337,11 +339,12 @@ private struct SongRow: View {
 /// The song playing: its progress, Previous, Play/Pause, Next, and shuffle, repeat and the sleep timer.
 private struct NowPlayingBar: View {
     @Environment(Jukebox.self) private var jukebox
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showsQueue = false
 
     var body: some View {
         @Bindable var jukebox = jukebox
-        VStack(spacing: 10) {
+        VStack(spacing: verticalSizeClass == .compact ? 4 : 10) {
             ProgressView(value: min(jukebox.elapsed, jukebox.duration), total: max(jukebox.duration, 0.01))
                 .tint(Color.tangerine)
             HStack(spacing: 4) {
@@ -395,7 +398,8 @@ private struct NowPlayingBar: View {
             }
         }
         .sheet(isPresented: $showsQueue) { UpNext() }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, verticalSizeClass == .compact ? 4 : 14)
         .background(.surface, in: .rect(cornerRadius: 20))
         .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.hairline) }
         .padding(.horizontal, 12)

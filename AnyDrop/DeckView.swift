@@ -4,17 +4,35 @@ import SwiftUI
 /// download.
 struct DeckView: View {
     @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var wide = false
+
+    private var showsLookup: Bool {
+        if case .none = store.lookup { return false }
+        return true
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     linkField
-                    lookupView
-                    if !store.jobs.isEmpty { downloads }
+                    let sideBySide = wide && !dynamicType.isAccessibilitySize && showsLookup && !store.jobs.isEmpty
+                    let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                        : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
+                    layout {
+                        lookupView
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !store.jobs.isEmpty {
+                            downloads
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
                 .padding(16)
             }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 620 } action: { wide = $0 }
             .scrollDismissesKeyboard(.interactively)
             .background(.page)
             // Like the Android app, the Deck is headed by the app's name.
@@ -90,7 +108,7 @@ struct DeckView: View {
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 72)
+                .padding(.top, verticalSizeClass == .compact ? 12 : 72)
             }
         case .looking(let text):
             HStack(spacing: 12) {
@@ -195,7 +213,7 @@ private struct ChoicesCard: View {
                 }
             }
             Text("Quality").sectionLabel()
-            VStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 8)], spacing: 8) {
                 ForEach(Array(found.choices.enumerated()), id: \.offset) { index, choice in
                     Button {
                         picked = index
@@ -307,7 +325,7 @@ private struct EntriesCard: View {
                 }
                 .buttonStyle(.pill(.tonal, small: true))
             }
-            LazyVStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 8)], spacing: 8) {
                 ForEach(found.entries) { entry in
                     Button {
                         if picked.contains(entry.id) {

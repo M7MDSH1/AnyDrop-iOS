@@ -10,6 +10,7 @@ struct LibraryView: View {
 
     @Environment(Store.self) private var store
     @Environment(Jukebox.self) private var jukebox
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var playing: Playback?
     @State private var describing: Playback?
     @State private var notice: String?
@@ -20,7 +21,7 @@ struct LibraryView: View {
     @State private var newName = ""
     @State private var editing: Editing?
     @State private var deleting: URL?
-    private let columns = [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), alignment: .top)]
+    private let columns = [GridItem(.adaptive(minimum: 134), spacing: 12, alignment: .top)]
 
     private var files: [URL] {
         store.library.filter { file in
@@ -113,6 +114,7 @@ struct LibraryView: View {
                 notice = nil
             }
             .navigationTitle("Library")
+            .navigationBarTitleDisplayMode(verticalSizeClass == .compact ? .inline : .automatic)
             .fullScreenCover(item: $playing) { playback in
                 PlayerView(file: playback.file) {
                     notice = String(localized: "Playing the sound only — you can turn the screen off")
@@ -395,12 +397,14 @@ struct PlayerView: View {
     var listening: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(Jukebox.self) private var jukebox
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var player: AVPlayer?
     @State private var playing = false
     @State private var failed = false
     @State private var cues: [Subtitles.Cue] = []
     @State private var cue: String?
     @State private var showsSubtitles = true
+    @State private var isFullScreen = false
 
     var body: some View {
         NavigationStack {
@@ -420,14 +424,27 @@ struct PlayerView: View {
                                     .padding(.vertical, 6)
                                     .background(Color.black.opacity(0.65), in: .rect(cornerRadius: 8))
                                     .padding(.horizontal, 16)
-                                    .padding(.bottom, 72)
+                                    .padding(.bottom, verticalSizeClass == .compact ? 52 : 72)
                                     .allowsHitTesting(false)
                                     .accessibilityIdentifier("player.subtitle")
                             }
                         }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if isFullScreen { Color.black.ignoresSafeArea() }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isFullScreen {
+                    fullScreenButton
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .padding(8)
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(isFullScreen ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text(file.deletingPathExtension().lastPathComponent)
@@ -451,11 +468,13 @@ struct PlayerView: View {
                             .labelStyle(.iconOnly)
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .confirmationAction) {
+                    if isVideo(file), !failed { fullScreenButton }
                     Button("Done") { dismiss() }
                 }
             }
         }
+        .statusBarHidden(isFullScreen)
         .task {
             cues = Subtitles.cues(of: file)
             let player = AVPlayer(url: file)
@@ -478,6 +497,20 @@ struct PlayerView: View {
             player.pause()
             remember(player)
         }
+    }
+
+    private var fullScreenButton: some View {
+        Button {
+            isFullScreen.toggle()
+        } label: {
+            Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .frame(width: isFullScreen ? 44 : nil, height: isFullScreen ? 44 : nil)
+                .background {
+                    if isFullScreen { Circle().fill(.black.opacity(0.65)) }
+                }
+        }
+        .accessibilityLabel(isFullScreen ? Text("Exit Full Screen") : Text("Full Screen"))
+        .accessibilityIdentifier(isFullScreen ? "player.exitFullScreen" : "player.fullScreen")
     }
 
     /// Listen (sound only): the Audio player goes on from here, also with the screen off.

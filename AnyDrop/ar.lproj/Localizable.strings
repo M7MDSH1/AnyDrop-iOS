@@ -65,6 +65,8 @@
 "This file can't be played on iPhone." = "تعذّر تشغيل هذا الملف على الآيفون.";
 "Playing" = "قيد التشغيل";
 "Done" = "تم";
+"Full Screen" = "ملء الشاشة";
+"Exit Full Screen" = "خروج من ملء الشاشة";
 
 "Show" = "عرض";
 "All" = "الكل";
