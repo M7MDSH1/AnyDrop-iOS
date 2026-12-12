@@ -89,13 +89,52 @@ final class AppUITests: XCTestCase {
         app.buttons["library.more.\(name)"].tap()
         app.buttons["Save to Files"].tap()
         let save = app.buttons["Save"].firstMatch
-        let local = app.cells.containing(.staticText, identifier: "On My iPhone").firstMatch
-        if !local.waitForExistence(timeout: 4) {
-            let browse = app.navigationBars.buttons["Browse"].firstMatch
-            if browse.exists && browse.isHittable { browse.tap() }
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        let localBar = app.navigationBars["On My iPhone"].firstMatch
+        let localLocation = app.cells.containing(.staticText, identifier: "On My iPhone").firstMatch
+
+        // The system may open the picker inside AnyDrop's own folder. Move to the local provider.
+        for _ in 0..<3 where !localBar.exists {
+            if localLocation.exists && localLocation.isHittable {
+                localLocation.tap()
+            } else {
+                let pickerBar = app.navigationBars.containing(.button, identifier: "Save").firstMatch
+                let back = pickerBar.buttons.firstMatch
+                if back.exists && back.isHittable && back.label != "Save" {
+                    back.tap()
+                } else {
+                    let window = app.windows.firstMatch
+                    XCTAssertTrue(window.exists && !save.frame.isEmpty)
+                    window.coordinate(withNormalizedOffset: .zero).withOffset(
+                        CGVector(dx: window.frame.width * 0.095, dy: save.frame.midY - window.frame.minY)
+                    ).tap()
+                }
+            }
+            _ = localBar.waitForExistence(timeout: 3)
         }
-        if local.waitForExistence(timeout: 4) && local.isHittable { local.tap() }
-        XCTAssertTrue(save.waitForExistence(timeout: 20) && save.isEnabled)
+        XCTAssertTrue(localBar.exists, "the picker did not leave AnyDrop's folder")
+        if !save.isEnabled {
+            let options = localBar.buttons["More"].firstMatch
+            if options.exists && options.isHittable {
+                options.tap()
+            } else {
+                let window = app.windows.firstMatch
+                window.coordinate(withNormalizedOffset: .zero).withOffset(
+                    CGVector(dx: save.frame.minX - window.frame.minX - 32, dy: save.frame.midY - window.frame.minY)
+                ).tap()
+            }
+            app.buttons["New Folder"].tap()
+            let nameField = app.alerts.textFields.firstMatch
+            XCTAssertTrue(nameField.waitForExistence(timeout: 10))
+            nameField.typeText("AnyDrop Audit Exports")
+            app.alerts.buttons["Done"].tap()
+            let folder = app.staticTexts["AnyDrop Audit Exports"].firstMatch
+            if !app.navigationBars["AnyDrop Audit Exports"].exists && folder.waitForExistence(timeout: 10) {
+                folder.tap()
+            }
+            XCTAssertTrue(app.navigationBars["AnyDrop Audit Exports"].exists)
+        }
+        XCTAssertTrue(save.isEnabled)
         keepScreenshot(app, "files-export-destination")
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 20))

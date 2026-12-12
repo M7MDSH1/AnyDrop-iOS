@@ -82,36 +82,22 @@ jobs:
           echo "TEST_RUNNER_LARGE_FIXTURE_URL=$base/large.mp4" >> "$GITHUB_ENV"
           echo "TEST_RUNNER_LARGE_FIXTURE_SHA256=$(shasum -a 256 Fixtures/large.mp4 | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
-      - name: Let AnyDrop add to Photos
-        run: xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos-add com.anydrop.app || true
-
-      - name: Build and test, screen recorded
-        env:
-          TEST_RUNNER_FIXTURE_HTTP_BASE: http://127.0.0.1:8765
-          TEST_RUNNER_FIXTURE_HTTPS_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/Fixtures
+      - name: Build simulator tests
+        id: sim_build
         run: |
-          mkdir -p out
-          xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec=h264 --force out/tests.mp4 &
-          recorder=$!
-          set +e
-          xcodebuild test -project AnyDrop.xcodeproj -scheme AnyDrop \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            -skip-testing:AnyDropUITests/AppUITests/testDeniedPhotosKeepsVideoForFilesExport \
-            -resultBundlePath out/Tests.xcresult 2>&1 | tee out/xcodebuild.log
-          result=${PIPESTATUS[0]}
-          kill -INT "$recorder"
-          wait "$recorder"
-          exit "$result"
+          xcodebuild build-for-testing -project AnyDrop.xcodeproj -scheme AnyDrop \
+            -destination "id=${{ steps.sim.outputs.udid }}"
 
       - name: Denied Photos permission and native Files export
         id: files_export
-        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
         env:
           UDID: ${{ steps.sim.outputs.udid }}
           TEST_RUNNER_AUDIT_DENIED_PHOTOS: "1"
           TEST_RUNNER_FIXTURE_HTTP_BASE: http://127.0.0.1:8765
         run: |
           set -euo pipefail
+          mkdir -p out
           xcrun simctl install "$UDID" "$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Debug-iphonesimulator/AnyDrop.app' -print -quit)"
           xcrun simctl privacy "$UDID" revoke photos-add com.anydrop.app
           xcodebuild test-without-building -project AnyDrop.xcodeproj -scheme AnyDrop \
@@ -136,6 +122,29 @@ jobs:
           else:
               raise SystemExit('Exported fixture not verified in the external Files provider')
           PY
+
+      - name: Let AnyDrop add to Photos
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
+        run: xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos-add com.anydrop.app || true
+
+      - name: Test the primary suite, screen recorded
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
+        env:
+          TEST_RUNNER_FIXTURE_HTTP_BASE: http://127.0.0.1:8765
+          TEST_RUNNER_FIXTURE_HTTPS_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/Fixtures
+        run: |
+          mkdir -p out
+          xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec=h264 --force out/tests.mp4 &
+          recorder=$!
+          set +e
+          xcodebuild test-without-building -project AnyDrop.xcodeproj -scheme AnyDrop \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -skip-testing:AnyDropUITests/AppUITests/testDeniedPhotosKeepsVideoForFilesExport \
+            -resultBundlePath out/Tests.xcresult 2>&1 | tee out/xcodebuild.log
+          result=${PIPESTATUS[0]}
+          kill -INT "$recorder"
+          wait "$recorder"
+          exit "$result"
 
       - name: The Deck in light mode
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
