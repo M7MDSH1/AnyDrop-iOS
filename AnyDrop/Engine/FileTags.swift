@@ -33,7 +33,10 @@ enum FileTags {
 
     /// Upgrade older download tags in place when the user's library is opened.
     static func protectLinks(on file: URL) {
-        if let link = get(source, of: file), WebLink.parse(link) != nil { set(source, link, on: file) }
+        if let link = get(source, of: file), WebLink.parse(link) != nil {
+            if get(page, of: file) == nil { set(page, link, on: file) }
+            set(source, link, on: file)
+        }
         if let link = get(page, of: file), let safe = publicPage(link), safe != link { set(page, safe, on: file) }
     }
 

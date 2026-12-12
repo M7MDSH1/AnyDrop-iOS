@@ -18,6 +18,8 @@ controls in [OWASP MASVS](https://mas.owasp.org/MASVS/) and [MASTG](https://mas.
 | Medium | Baseline packaged Python 3.15.2 with OpenSSL 3.5.9 in its TLS module. The OpenSSL 3.5 advisory list includes fixes in 3.5.10. | Adopt the PSF 3.15.3 binary, independently match its published digest, and inspect the device TLS module for 3.5.10. |
 | Low | External links accepted more than the documented route, and the share pasteboard could synchronize across devices. | Validate the route and web destination, restrict release pages to the repository, set local-only expiring share clipboard items. |
 | Low | Large transfers, subtitle parsing and temporary artifacts had limited app-level bounds. The baseline IPA shipped compiled Python test extensions. | Apply an 8 GiB per-download limit, reserve free space in the foreground engine, cap subtitle reads at 4 MiB, exclude the test extensions, and inspect packaged IPAs in CI. |
+| High (upstream availability) | OSV identified five advisories on the exact Expat 2.11.0 revision, including three High ratings involving declarations or internal entities. | The pinned yt-dlp input paths use ElementTree. Its restricted parser rejects document types before the internal subset and bounds XML size. CPython seeds Expat from its interpreter hash secret. The vendor library still carries the version-level alerts. |
+| Medium | The PSF distribution includes an optional XZ 5.6.4 codec with upstream security advisories. | Removed this unused native extension from both builds and added an IPA check for its absence. |
 | Informational | Explicitly saved media, titles and page paths are personal data. An OS background session can follow HTTPS redirects while the app is suspended. | See residual risks and device checks below. |
 
 No confirmed Critical finding. No evidence of an active exposed credential. No history rewriting,
@@ -60,6 +62,28 @@ Dependency references: [PSF iOS archive and SHA-256](https://www.python.org/down
 [OpenSSL 3.5 advisories](https://openssl-library.org/news/vulnerabilities-3.5/),
 [yt-dlp security advisories](https://github.com/yt-dlp/yt-dlp/security/advisories).
 The PSF framework digest was `0b397be1701f9a82169a0105fb726ec094b42cf0c8e8e53a0a23eb459481278e`.
+
+The PSF iOS recipe lists libffi 3.4.7, mpdecimal 4.0.0, zstd 1.6.0, XZ 5.6.4 and OpenSSL 3.5.10.
+The CPython source SBOM identifies Expat 2.11.0 and the HACL* revision. Mach-O inspection shows
+SQLite, bzip2 and zlib use iOS system libraries. OSV commit queries for CPython, OpenSSL, zstd,
+libffi and HACL* returned no matches. XZ returned no OSV matches at its tag, but upstream lists
+applicable issues and the codec was removed. No comprehensive database result was available for
+mpdecimal or the user's OS libraries.
+[PSF recipe](https://github.com/python/cpython/blob/v3.15.3/Platforms/Apple/__main__.py),
+[CPython SBOM](https://github.com/python/cpython/blob/v3.15.3/Misc/sbom.spdx.json),
+[XZ advisories](https://tukaani.org/xz/),
+[Expat advisory tracker](https://security-tracker.debian.org/tracker/source-package/expat).
+
+Expat alerts on this revision are CVE-2026-137951, CVE-2026-137992, CVE-2026-139881,
+CVE-2026-141595 and CVE-2026-141596. The app input restriction addresses declarations and entity
+processing. The CPython source initializes Expat's salt explicitly. Upgrade the PSF runtime when
+a patched Expat ships, and revalidate all XML call sites whenever yt-dlp changes. The parser check
+uses a benign document type declaration. Network metadata and compressed HTTP replies have a
+32 MiB memory bound per whole-body read or decoding layer. Ordinary media transfers stream.
+
+A separate host test interrupted a controlled 268,558,052-byte transfer after 4 MiB. The embedded
+engine code requested the remaining range, and the completed file matched SHA-256
+`1a0f77e0be1a20ee0fa6155a009f96291a24f1b5e6789e78d04d888dcc697d6a`.
 
 ## Validation scope and remaining risks
 

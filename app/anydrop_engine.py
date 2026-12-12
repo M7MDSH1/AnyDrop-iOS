@@ -12,6 +12,10 @@ import sys
 from http.cookiejar import Cookie, DefaultCookiePolicy
 import shutil
 
+from anydrop_xml import configure as configure_media_xml
+
+configure_media_xml()
+
 from yt_dlp.globals import plugin_dirs
 from anydrop_network import WebDownloads, web_url
 
@@ -51,6 +55,7 @@ def _options(log, args, **more):
         'cachedir': False,
         'enable_file_urls': False,
         'proxy': '',
+        'http_headers': {'Accept-Encoding': 'identity'},
         'socket_timeout': 30,
         'js_runtimes': {},
         'overwrites': False,

@@ -63,6 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           base=http://127.0.0.1:8765
+          PYTHONPATH=app_packages.iphonesimulator "$(brew --prefix python)/bin/python3" scripts/test-engine-policy.py
           PYTHONPATH=app_packages.iphonesimulator "$(brew --prefix python)/bin/python3" scripts/check-background-extraction.py "$base" --url-only > "$RUNNER_TEMP/extracted-url"
           echo "TEST_RUNNER_EXTRACTED_MP4_URL=$(cat "$RUNNER_TEMP/extracted-url")" >> "$GITHUB_ENV"
           python3 - <<'PY'

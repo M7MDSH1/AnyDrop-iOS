@@ -25,6 +25,9 @@ find Python.xcframework -type d -path "*/lib/python${PYTHON_VERSION%.*}/test" -p
 find Python.xcframework -type f -path '*/lib-dynload/*' \
   \( -name '_test*.so' -o -name '_xxtest*.so' -o -name '_ctypes_test.*.so' -o -name 'xxlimited*.so' -o -name 'xxsubtype.*.so' \) -delete
 
+# The unused XZ codec in this PSF distribution predates several liblzma security fixes.
+find Python.xcframework -type f -path '*/lib-dynload/_lzma.*.so' -delete
+
 # Pure-Python packages, the same for device and simulator. A venv keeps pip off the system Python.
 venv=$(mktemp -d)
 python3 -m venv "$venv"

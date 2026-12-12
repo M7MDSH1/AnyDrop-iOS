@@ -135,7 +135,7 @@ final class Store {
     /// "youtube.com/watch?v=…") is looked up.
     nonisolated static func isSearch(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !text.contains("://"), !text.lowercased().hasPrefix("magnet:") else { return false }
+        guard !text.isEmpty, !text.contains("://"), text.firstMatch(of: #/^[A-Za-z][A-Za-z0-9+.\-]*:/#) == nil else { return false }
         return text.wholeMatch(of: #/[\-\p{L}\p{N}]+(\.[\-\p{L}\p{N}]+)+(/\S*)?/#) == nil
     }
 

@@ -37,6 +37,7 @@ def main(path):
                 require(PRIVATE_KEY.search(data) is None, 'private-key material')
         require(not any('/Frameworks/_test' in n or '/Frameworks/_xxtest' in n or
                         '/Frameworks/_ctypes_test.' in n for n in names), 'CPython test framework')
+        require(not any('/Frameworks/_lzma.framework/' in n for n in names), 'unneeded XZ codec')
         plist = plistlib.loads(archive.read(APP + 'Info.plist'))
         require(plist.get('DTPlatformName') == 'iphoneos', 'expected device build')
         require('NSPhotoLibraryAddUsageDescription' in plist and 'NSPhotoLibraryUsageDescription' not in plist,
