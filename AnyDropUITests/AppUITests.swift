@@ -71,22 +71,23 @@ final class AppUITests: XCTestCase {
     }
 
     func testDeniedPhotosKeepsVideoForFilesExport() throws {
-        guard ProcessInfo.processInfo.environment["AUDIT_DENIED_PHOTOS"] == "1" else {
-            throw XCTSkip("Requires the simulator's add-only Photos permission to be denied")
+        guard let name = ProcessInfo.processInfo.environment["AUDIT_FILE_STEM"] else {
+            throw XCTSkip("Requires the controlled simulator library fixture")
         }
         let app = XCUIApplication()
-        app.launchArguments = ["-downloadDestination", "photos", "-AppleLanguages", "(en)"]
+        app.launchArguments = ["-AppleLanguages", "(en)"]
         app.launch()
-        let name = "audit-files-\(UUID().uuidString.lowercased())"
-        type(app, "\(base)/photos-test/\(name).mp4")
-        waitForChoices(app)
-        download(app, choice: 0)
-        let receipt = app.descendants(matching: .any)["deck.download.\(name)"]
-        XCTAssertTrue(receipt.staticTexts["Photo Library permission required"].waitForExistence(timeout: 90))
-
         app.tabBars.buttons["Library"].tap()
-        XCTAssertTrue(libraryItem(app, name).waitForExistence(timeout: 20))
-        app.buttons["library.more.\(name)"].tap()
+        let item = libraryItem(app, name)
+        XCTAssertTrue(item.waitForExistence(timeout: 20))
+
+        let menu = app.buttons["library.more.\(name)"]
+        menu.tap()
+        app.buttons["Save to Photos"].tap()
+        XCTAssertTrue(app.staticTexts["Photo Library permission required"].waitForExistence(timeout: 45))
+        XCTAssertTrue(item.exists)
+
+        menu.tap()
         app.buttons["Save to Files"].tap()
         let destination = "AnyDrop Audit Exports"
         let folder = app.staticTexts[destination].firstMatch
