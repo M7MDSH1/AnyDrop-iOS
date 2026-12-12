@@ -1,9 +1,9 @@
 # AnyDrop iOS security and stability audit
 
-Audit date 12 December 2026 (Riyadh). The v0.5.0 baseline is
+Audit ran on 12 and 13 December 2026 (Riyadh). The v0.5.0 baseline is
 `2808e7fa2786c3e6a1dc8adb07d9723c80a4f0d2`. Scope includes both iOS targets, Swift/ObjC/Python
 and JavaScript integrations, fixture server, plists, build inputs, release workflow, reachable Git
-history and the packaged application. The candidate under test is `56435387ba7d0508cb9dba11557b0ef746d54650`. [Pull request #3](https://github.com/M7MDSH1/AnyDrop-iOS/pull/3).
+history and the packaged application. The audited candidate is `2e409be60561081d7bb27246fd41f85a97d100f9`. Application sources match the prior verified build at `3e00009c417b1e9c656572e7e780f2644ff1f305`. [Pull request #3](https://github.com/M7MDSH1/AnyDrop-iOS/pull/3).
 Review used the storage, network, platform, code and privacy
 controls in [OWASP MASVS](https://mas.owasp.org/MASVS/) and [MASTG](https://mas.owasp.org/MASTG/).
 
@@ -116,9 +116,10 @@ transfer is checked by SHA-256. On this Windows host Xcode and an attached iPhon
 | Initial post-change simulator suite | PASS — 45 tests and 18 UI cases passed. A separate UI test confirmed Photos denial preserves the video and that the system file picker completes. The first host-side audit could not locate the external copy to verify its bytes. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49011394908) |
 | Extended simulator suite | FAIL — 47 XCTest cases and 17 UI cases passed, and one UI case missed the translation offer. XCTest spent 60 seconds waiting for the app to idle after successful page loading. The offer previously expired after 12 seconds. It now remains until the user dismisses it, acts on it or navigates. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49014864634) |
 | Extended unsigned IPA | PASS — built arm64 for iOS 18 or later, passed CI and independent local inspection, contained 4,375 entries and produced zero Gitleaks indicators in the expanded payload. |
-| Simulator build and primary regression suite on the candidate | PASS — 47 XCTest and 18 primary UI cases passed after the translation offer change. A separate denied-Photos and Files UI case also passed. [Candidate Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49018982689) |
-| Candidate release IPA | PASS — arm64 release build with 4,375 entries. Confirmed app, share extension, add-only Photos, web-only ATS, Python 3.15.3 and OpenSSL 3.5.10. Verified GitHub artifact archive SHA-256 `574bf04456932596ebd7dde1edabb157857aae3c3555b27d4434d15c1c093fe5` and IPA SHA-256 `882b126efcad12c68a47c3e89f9faa48fec20696c7ea96e05bcfbe85f8c1b929` independently. Gitleaks matched zero indicators in CI and in the downloaded extraction. [CI artifact](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49018982689/artifacts/16636324444) |
-| Working tree and reachable Git history at the Files test revision | PASS — Gitleaks 8.30.1 redacted scan returned zero indicators across the worktree and 41 commits with patches. |
+| Simulator build and complete regression suite on the audited candidate | PASS — Xcode 26.6 built and ran 47 unit and integration cases, 18 primary UI cases and one separate deny-and-export case. All 66 passed. Both large-transfer and extracted-transfer checks ran. [Successful Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49029933233) |
+| Candidate release IPA | PASS — arm64 release build with 4,375 entries. Confirmed app, share extension, add-only Photos, web-only ATS, Python 3.15.3 and OpenSSL 3.5.10. Verified GitHub artifact archive SHA-256 `1e64cd9046f9bd99609e70a405596681b25f0a9ee9bde58d8f6e5cf0f0203408` and IPA SHA-256 `5f19c5b0dc85aa91fb1c7aab60822039ca161edc440af659db78310a6aa16be8` independently. Gitleaks matched zero indicators in CI and in the downloaded extraction. [CI artifact](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49029933233/artifacts/16641875258) |
+| Working tree and reachable Git history at the audited candidate | PASS — Gitleaks 8.30.1 redacted scan returned zero indicators across the worktree and 44 commits with patches. |
+| Native Files export and denied Photos | PASS — with add-only access denied, saved the video through the native picker to a separate folder visible in Files. The exported and original files both matched the fixture byte for byte. The earlier independent check failed because tapping a filename left the picker in its parent folder. The final test opens the folder tile. [Candidate Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49029933233) |
 | Physical install, free Apple ID signing, lifecycle and Sideloadly | BLOCKED — pending a physical iPhone |
 | Production device packet capture, Instruments peak memory, physical constrained-disk and permission-revocation tests | NOT TESTED |
 | Live provider validation for the removed extractor sites | NOT TESTED — verified the publisher-link fallback using authorized fixtures. |
@@ -133,7 +134,7 @@ native-transitive advisory scan is made.
 
 ## Required regression matrix
 
-PASS describes the environment and checks in the evidence column. Hardware validation is listed separately.
+The matrix records 26 passes within the stated test environments and one hardware blocker. Device-specific risks and the sign-off procedure follow.
 
 | Feature | Status | Evidence |
 |---|---|---|
@@ -149,7 +150,7 @@ PASS describes the environment and checks in the evidence column. Hardware valid
 | 10. Local media library | PASS | Filtering, editing, compression, playlists, audio and duplicate handling. |
 | 11. Media and subtitle integrity | PASS | SHA-256 comparisons for direct files, exact bytes for the publisher link, subtitle text and timing. |
 | 12. Save to Photos | PASS | Add-only Photos, including automatic Photos-only and dual destinations on the simulator. |
-| 13. Export to Files | FAIL | The picker and Save UI succeeded, and subtitle export snapshots passed. The screenshot confirmed the default destination was AnyDrop's own Files folder. The independent copy is being rechecked with a separate folder exposed through the native Files picker. |
+| 13. Export to Files | PASS | The native picker saved an exact MP4 copy to a new folder under AnyDrop in Files. The original stayed in the Library and retained the same bytes. SRT and VTT preparation passed separately. External-provider and device checks are pending. |
 | 14. Portrait and landscape | PASS | Both landscape orientations and portrait. Deck choice and browser draft persisted. |
 | 15. Full-screen playback | PASS | Rotated full-screen video with subtitles and controls. |
 | 16. Arabic RTL | PASS | Arabic tab navigation, handoff, library and rotation. |
@@ -182,4 +183,8 @@ rotate the device, save to Photos and export the sidecar to Files. Repeat transf
 backgrounding, relaunch, network loss and low space. Record model, iOS version, peak memory and
 pass/fail per operation. Physical-device sign-off is pending. No attached iPhone was identified by Windows.
 
-Release decision pending post-change evidence.
+## Release decision
+
+**CONDITIONAL PASS — Ready for Further Testing.**
+
+The candidate ran successfully on the iOS simulator, produced an inspected arm64 IPA and passed the source and artifact credential scans. The restricted media parser mitigates the identified Expat exposure in the audited app paths while the dependency retains version-level advisories. Physical free Apple ID signing, device lifecycle, third-party Files providers and on-device instrumentation remain pending.
