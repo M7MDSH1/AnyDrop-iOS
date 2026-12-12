@@ -112,6 +112,8 @@ transfer is checked by SHA-256. On this Windows host Xcode and an attached iPhon
 | Check | Current result |
 |---|---|
 | Initial post-change simulator suite | PASS — 45 tests and 18 UI cases passed. A separate UI test confirmed Photos denial preserves the video and that the system file picker completes. The first host-side audit could not locate the external copy to verify its bytes. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49011394908) |
+| Extended simulator suite | FAIL — 47 XCTest cases and 17 UI cases passed, and one UI case missed the translation offer. XCTest spent 60 seconds waiting for the app to idle after successful page loading. The offer previously expired after 12 seconds. It now remains until the user dismisses it, acts on it or navigates. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49014864634) |
+| Extended unsigned IPA | PASS — built arm64 for iOS 18 or later, passed CI and independent local inspection, contained 4,375 entries and produced zero Gitleaks indicators in the expanded payload. |
 | Final simulator suite and fresh IPA | NOT TESTED — awaiting CI |
 | Physical install, free Apple ID signing, lifecycle and Sideloadly | BLOCKED — pending a physical iPhone |
 | Production device packet capture, Instruments peak memory, constrained-disk and permission-revocation tests | NOT TESTED |

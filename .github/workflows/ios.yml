@@ -18,7 +18,7 @@ jobs:
   build:
     name: Simulator tests and unsigned .ipa
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -61,6 +61,7 @@ jobs:
           curl -sf http://ads.anydrop.test:8765/page.html > /dev/null && echo "The test names reach the server"
 
       - name: Prepare controlled transfer checks
+        id: fixtures
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -103,6 +104,8 @@ jobs:
           exit "$result"
 
       - name: Denied Photos permission and native Files export
+        id: files_export
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
         env:
           UDID: ${{ steps.sim.outputs.udid }}
           TEST_RUNNER_AUDIT_DENIED_PHOTOS: "1"
@@ -135,6 +138,7 @@ jobs:
           PY
 
       - name: The Deck in light mode
+        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
         continue-on-error: true
         env:
           UDID: ${{ steps.sim.outputs.udid }}
