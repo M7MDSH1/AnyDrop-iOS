@@ -18,19 +18,22 @@ jobs:
   build:
     name: Simulator tests and unsigned .ipa
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Tools
         run: |
           xcodebuild -version
-          brew install xcodegen
+          brew install xcodegen python
 
       - name: Python for iOS and packages
         run: bash scripts/setup.sh
 
       - name: Xcode project
+        id: project
         run: xcodegen generate
 
       - name: Start a simulator
@@ -57,10 +60,82 @@ jobs:
           done
           curl -sf http://ads.anydrop.test:8765/page.html > /dev/null && echo "The test names reach the server"
 
+      - name: Prepare controlled transfer checks
+        id: fixtures
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:8765
+          PYTHONPATH=app_packages.iphonesimulator "$(brew --prefix python)/bin/python3" scripts/test-engine-policy.py
+          PYTHONPATH=app_packages.iphonesimulator "$(brew --prefix python)/bin/python3" scripts/check-background-extraction.py "$base" --url-only > "$RUNNER_TEMP/extracted-url"
+          echo "TEST_RUNNER_EXTRACTED_MP4_URL=$(cat "$RUNNER_TEMP/extracted-url")" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import pathlib, struct
+          small = pathlib.Path('Fixtures/progressive.mp4').read_bytes()
+          with open('Fixtures/large.mp4', 'wb') as out:
+              out.write(small)
+              out.write(struct.pack('>I4s', 256 * 1024**2, b'free'))
+              out.seek(256 * 1024**2 - 9, 1)
+              out.write(bytes(1))
+          PY
+          echo "TEST_RUNNER_LARGE_FIXTURE_URL=$base/large.mp4" >> "$GITHUB_ENV"
+          echo "TEST_RUNNER_LARGE_FIXTURE_SHA256=$(shasum -a 256 Fixtures/large.mp4 | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Build simulator tests
+        id: sim_build
+        run: |
+          xcodebuild build-for-testing -project AnyDrop.xcodeproj -scheme AnyDrop \
+            -destination "id=${{ steps.sim.outputs.udid }}"
+
+      - name: Denied Photos permission and native Files export
+        id: files_export
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          TEST_RUNNER_AUDIT_FILE_STEM: audit-files-fixture
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          xcrun simctl install "$UDID" "$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Debug-iphonesimulator/AnyDrop.app' -print -quit)"
+          app_data=$(xcrun simctl get_app_container "$UDID" com.anydrop.app data)
+          destination="$app_data/Documents/AnyDrop Audit Exports"
+          mkdir -p "$destination"
+          cp Fixtures/progressive.mp4 "$app_data/Documents/$TEST_RUNNER_AUDIT_FILE_STEM.mp4"
+          xcrun simctl privacy "$UDID" revoke photos-add com.anydrop.app
+          xcodebuild test-without-building -project AnyDrop.xcodeproj -scheme AnyDrop \
+            -destination "id=$UDID" -parallel-testing-enabled NO \
+            -retry-tests-on-failure -test-iterations 2 \
+            -only-testing:AnyDropUITests/AppUITests/testDeniedPhotosKeepsVideoForFilesExport \
+            -resultBundlePath out/PermissionAndFiles.xcresult | tee out/permission-files.log
+          python3 - "$destination" <<'PY'
+          from pathlib import Path
+          import hashlib, sys
+          directory = Path(sys.argv[1])
+          expected = hashlib.sha256(Path('Fixtures/progressive.mp4').read_bytes()).digest()
+          exported = list(directory.glob('audit-files-*.mp4'))
+          if len(exported) != 1 or hashlib.sha256(exported[0].read_bytes()).digest() != expected:
+              raise SystemExit('The separate Files folder did not receive the original media bytes')
+          source = directory.parent / exported[0].name
+          if not source.is_file() or hashlib.sha256(source.read_bytes()).digest() != expected:
+              raise SystemExit('The original media was not preserved in AnyDrop')
+          print('Verified identical bytes in the new copy and in the preserved original.')
+          PY
+
+      - name: Keep Files test diagnostics
+        if: ${{ !cancelled() && steps.files_export.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: files-export-diagnostics
+          path: out/permission-files.log
+          retention-days: 14
+
       - name: Let AnyDrop add to Photos
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
         run: xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos-add com.anydrop.app || true
 
-      - name: Build and test, screen recorded
+      - name: Test the primary suite, screen recorded
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
         env:
           TEST_RUNNER_FIXTURE_HTTP_BASE: http://127.0.0.1:8765
           TEST_RUNNER_FIXTURE_HTTPS_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/Fixtures
@@ -69,8 +144,9 @@ jobs:
           xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec=h264 --force out/tests.mp4 &
           recorder=$!
           set +e
-          xcodebuild test -project AnyDrop.xcodeproj -scheme AnyDrop \
+          xcodebuild test-without-building -project AnyDrop.xcodeproj -scheme AnyDrop \
             -destination "id=${{ steps.sim.outputs.udid }}" \
+            -skip-testing:AnyDropUITests/AppUITests/testDeniedPhotosKeepsVideoForFilesExport \
             -resultBundlePath out/Tests.xcresult 2>&1 | tee out/xcodebuild.log
           result=${PIPESTATUS[0]}
           kill -INT "$recorder"
@@ -78,6 +154,7 @@ jobs:
           exit "$result"
 
       - name: The Deck in light mode
+        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
         continue-on-error: true
         env:
           UDID: ${{ steps.sim.outputs.udid }}
@@ -90,20 +167,46 @@ jobs:
           xcrun simctl io "$UDID" screenshot out/light-deck.png
 
       - name: Build for iPhone, unsigned
+        id: device_build
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
         run: |
           set -o pipefail
+          mkdir -p out
           xcodebuild build -project AnyDrop.xcodeproj -scheme AnyDrop -configuration Release \
             -destination generic/platform=iOS -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee out/ipa-build.log
 
       - name: Check and pack the .ipa
+        id: pack
+        if: ${{ !cancelled() && steps.device_build.outcome == 'success' }}
         run: bash scripts/package-ipa.sh build/Build/Products/Release-iphoneos/AnyDrop.app out/AnyDrop-unsigned.ipa
+
+      - name: Inspect the packaged application
+        id: inspect
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        run: python3 scripts/audit-ipa.py out/AnyDrop-unsigned.ipa
+
+      - name: Scan the expanded IPA for exposed credentials
+        id: ipa_scan
+        if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz -o "$archive"
+          echo "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          unzip -q out/AnyDrop-unsigned.ipa -d "$RUNNER_TEMP/anydrop-audit"
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 --no-banner "$RUNNER_TEMP/anydrop-audit/Payload/AnyDrop.app"
 
       - name: Screenshots from the tests
         if: always()
-        run: xcrun xcresulttool export attachments --path out/Tests.xcresult --output-path out/screenshots || true
+        run: |
+          xcrun xcresulttool export attachments --path out/Tests.xcresult --output-path out/screenshots || true
+          if [ -d out/PermissionAndFiles.xcresult ]; then
+            xcrun xcresulttool export attachments --path out/PermissionAndFiles.xcresult --output-path out/permission-screenshots
+          fi
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: simulator-tests
@@ -113,10 +216,13 @@ jobs:
             out/light-deck.png
             out/xcodebuild.log
             out/ipa-build.log
+            out/permission-files.log
+            out/permission-screenshots
             server.log
           retention-days: 14
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && steps.ipa_scan.outcome == 'success' }}
         with:
           name: AnyDrop-unsigned-ipa
           path: out/AnyDrop-unsigned.ipa

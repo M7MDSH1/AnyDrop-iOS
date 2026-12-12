@@ -70,6 +70,43 @@ final class AppUITests: XCTestCase {
         }
     }
 
+    func testDeniedPhotosKeepsVideoForFilesExport() throws {
+        guard let name = ProcessInfo.processInfo.environment["AUDIT_FILE_STEM"] else {
+            throw XCTSkip("Requires the controlled simulator library fixture")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        app.tabBars.buttons["Library"].tap()
+        let item = libraryItem(app, name)
+        XCTAssertTrue(item.waitForExistence(timeout: 20))
+
+        let menu = app.buttons["library.more.\(name)"]
+        menu.tap()
+        app.buttons["Save to Photos"].tap()
+        XCTAssertTrue(app.staticTexts["Photo Library permission required"].waitForExistence(timeout: 45))
+        XCTAssertTrue(item.exists)
+
+        menu.tap()
+        app.buttons["Save to Files"].tap()
+        let destination = "AnyDrop Audit Exports"
+        let folder = app.staticTexts[destination].firstMatch
+        if !folder.waitForExistence(timeout: 8) {
+            let local = app.cells.containing(.staticText, identifier: "On My iPhone").firstMatch
+            if local.exists && local.isHittable { local.tap() }
+            let shared = app.cells.containing(.staticText, identifier: "AnyDrop").firstMatch
+            if shared.waitForExistence(timeout: 8) && shared.isHittable { shared.tap() }
+        }
+        XCTAssertTrue(folder.waitForExistence(timeout: 15) && folder.isHittable)
+        folder.tap()
+        let save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10) && save.isEnabled)
+        keepScreenshot(app, "files-export-destination")
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 20))
+        XCTAssertTrue(libraryItem(app, name).exists)
+    }
+
     func testDirectSubtitleFromDeckReachesLibrary() throws {
         guard let https = ProcessInfo.processInfo.environment["FIXTURE_HTTPS_BASE"] else {
             throw XCTSkip("FIXTURE_HTTPS_BASE is unset")

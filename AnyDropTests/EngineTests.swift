@@ -48,6 +48,18 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(file.lastPathComponent, "\(found.title).mp4")
     }
 
+    /// A publisher-provided download link must deliver the original MP4 bytes.
+    func testPublisherDownloadLinkMatchesOriginal() async throws {
+        let found = try await Downloader.lookup("\(base)/publisher.html")
+        let choice = try XCTUnwrap(found.choices.first)
+        let folder = try temporaryFolder()
+        let file = try await Downloader.download(found.link, choice, title: "publisher", into: folder)
+        let bytes = try Data(contentsOf: file)
+        let originalURL = try XCTUnwrap(URL(string: "\(base)/progressive.mp4"))
+        let (original, _) = try await URLSession.shared.data(from: originalURL)
+        XCTAssertEqual(bytes, original)
+    }
+
     /// HLS as MPEG-TS can't become an iPhone video without ffmpeg: a clear message, and no broken file.
     func testMpegTsIsRefused() async throws {
         let found = try await Downloader.lookup("\(base)/hls/index.m3u8")
@@ -96,7 +108,7 @@ final class EngineTests: XCTestCase {
         // The second is DASH: picture and sound, joined, and the file knows where it came from.
         let video = try await Downloader.download(found.link, .best(upTo: 0), title: "two", into: folder, item: 2)
         try await check(video, videos: 1, audios: 1, seconds: 5, height: 360)
-        XCTAssertEqual(FileTags.get(FileTags.source, of: video), found.link)
+        XCTAssertEqual(FileTags.get(FileTags.source, of: video), FileTags.fingerprint(found.link))
         XCTAssertEqual(FileTags.get(FileTags.item, of: video), "2")
         // Settings › Maximum quality reaches videos picked from a list.
         let small = try await Downloader.download(found.link, .best(upTo: 240), title: "two small", into: folder, item: 2)
@@ -151,14 +163,14 @@ final class EngineTests: XCTestCase {
 
         let host = URL(string: base)?.host ?? "127.0.0.1"
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: host, .path: "/", .name: "anydrop_login", .value: "yes"]))
-        XCTAssertNil(SignIns.cookieFile(for: []))
-        let file = try XCTUnwrap(SignIns.cookieFile(for: [cookie]), "no cookies.txt")
-        defer { try? FileManager.default.removeItem(at: file) }
-
-        let found = try await Downloader.lookup(link, cookies: file)
+        let url = try XCTUnwrap(URL(string: link))
+        let cookies = SignIns.scoped([cookie], for: url)
+        XCTAssertEqual(cookies.count, 1)
+        XCTAssertTrue(SignIns.scoped([cookie], for: try XCTUnwrap(URL(string: "https://example.org"))).isEmpty)
+        let found = try await Downloader.lookup(link, cookies: cookies)
         XCTAssertTrue(found.title.hasPrefix("AnyDrop members page"), found.title)
         let video = try await Downloader.download(found.link, found.choices[0], title: found.title,
-                                                  into: try temporaryFolder(), cookies: file)
+                                                  into: try temporaryFolder(), cookies: cookies)
         try await check(video, videos: 1, audios: 1, seconds: 3)
     }
 

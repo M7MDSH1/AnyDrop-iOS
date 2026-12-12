@@ -9,7 +9,20 @@ downloads on threads of their own, and may call progress() and cancel() from oth
 import json
 import os
 import sys
-import traceback
+from http.cookiejar import Cookie, DefaultCookiePolicy
+import shutil
+
+from anydrop_xml import configure as configure_media_xml
+
+configure_media_xml()
+
+from yt_dlp.globals import plugin_dirs
+from anydrop_network import WebDownloads, web_url
+from publisher_media import PublisherPageIE
+
+plugin_dirs.value = []
+MAX_DOWNLOAD = 8 * 1024**3
+DISK_RESERVE = 128 * 1024**2
 
 # The best that plays on iPhone without ffmpeg: MP4 picture (H.264 first, which every iPhone
 # plays) + M4A sound as two downloads (the app joins them), else one MP4 with both, else whatever there is.
@@ -20,24 +33,12 @@ _progress = {}  # the running download's numbers, by id
 
 
 class _Log:
-    """Collects yt-dlp's messages so the app can show them."""
-
-    def __init__(self):
-        self.lines = []
+    """Extractor diagnostics can contain signed links, local paths and request data."""
 
     def debug(self, msg):
-        # yt-dlp sends its normal screen messages here too; skip only real debug lines.
-        if not msg.startswith('[debug] '):
-            self.lines.append(msg)
+        pass
 
-    def info(self, msg):
-        self.lines.append(msg)
-
-    def warning(self, msg):
-        self.lines.append(f'WARNING: {msg}')
-
-    def error(self, msg):
-        self.lines.append(msg if msg.startswith('ERROR') else f'ERROR: {msg}')
+    info = warning = error = debug
 
 
 # Sound only for a video picked from a list, without looking it up first: M4A, which iPhone plays,
@@ -49,16 +50,40 @@ SEARCHED = 20
 
 
 def _options(log, args, **more):
-    options = {
+    return {
         'logger': log,
         'noprogress': True,
+        'cachedir': False,
+        'enable_file_urls': False,
+        'proxy': '',
+        'http_headers': {'Accept-Encoding': 'identity'},
+        'socket_timeout': 30,
+        'js_runtimes': {},
+        'overwrites': False,
+        'max_filesize': MAX_DOWNLOAD,
         # A video's link that also names its playlist gives the video, unless the playlist was asked for.
         'noplaylist': not args.get('playlist'),
         **more,
     }
-    if args.get('cookies'):  # the Browser's sign-ins, as a cookies.txt the app wrote
-        options['cookiefile'] = args['cookies']
-    return options
+
+
+def _session(options, args):
+    url = args.get('url') or 'https://www.youtube.com'
+    ydl = WebDownloads(options, url)
+    ydl.add_info_extractor(PublisherPageIE(ydl))
+    jar = ydl.cookiejar
+    jar.set_policy(DefaultCookiePolicy(strict_ns_domain=DefaultCookiePolicy.DomainStrictNonDomain))
+    for fields in args.get('cookies', []):
+        domain = fields['domain'].lower()
+        dotted = domain.startswith('.')
+        host = web_url(url).hostname
+        if host != domain.lstrip('.') and not (dotted and host.endswith(domain)):
+            continue
+        expires = fields.get('expires')
+        jar.set_cookie(Cookie(0, fields['name'], fields['value'], None, False, domain, dotted, dotted,
+                              fields['path'], True, fields['secure'], expires, expires is None, None, None,
+                              {'HttpOnly': None} if fields.get('httpOnly') else {}))
+    return ydl
 
 
 def _first(info):
@@ -87,17 +112,26 @@ def _entry(entry, item):
     }
 
 
-def _failure(error, log, cancelled=False):
-    """The reply for a failure; call it while handling the exception."""
-    log.lines.append(traceback.format_exc())
-    message = str(error).removeprefix('ERROR: ') or type(error).__name__
-    return json.dumps({'ok': False, 'error': message, 'cancelled': cancelled, 'log': log.lines})
+def _failure(error, cancelled=False):
+    if cancelled:
+        message = 'Download cancelled.'
+    elif isinstance(error, StorageLimit):
+        message = 'Download exceeds available storage or the 8 GiB limit.'
+    else:
+        message = 'Could not retrieve this media. Check the link, network connection and site sign-in.'
+    code = 'cancelled' if cancelled else 'storage' if isinstance(error, StorageLimit) else 'media'
+    return json.dumps({'ok': False, 'code': code, 'error': message, 'cancelled': cancelled})
+
+
+class StorageLimit(Exception):
+    pass
 
 
 def versions(_arg='{}'):
+    import ssl
     import yt_dlp.version
 
-    return json.dumps({'python': sys.version.split()[0], 'yt_dlp': yt_dlp.version.__version__})
+    return json.dumps({'python': sys.version.split()[0], 'yt_dlp': yt_dlp.version.__version__, 'ssl': ssl.OPENSSL_VERSION})
 
 
 def _size(f):
@@ -158,10 +192,9 @@ def lookup(arg):
     or {"ok": false, "error", "log"}."""
     log = _Log()
     try:
-        import yt_dlp
-
         args = json.loads(arg)
-        with yt_dlp.YoutubeDL(_options(log, args, extract_flat='in_playlist', playlist_items=f'1-{MOST}')) as ydl:
+        web_url(args['url'])
+        with _session(_options(log, args, extract_flat='in_playlist', playlist_items=f'1-{MOST}'), args) as ydl:
             info = ydl.extract_info(args['url'], download=False)
             if info and info.get('_type') == 'playlist':
                 entries = [entry for entry in info.get('entries') or [] if entry]
@@ -170,10 +203,10 @@ def lookup(arg):
                         'ok': True,
                         'title': info.get('title') or '',
                         'entries': [_entry(entry, item) for item, entry in enumerate(entries, start=1)],
-                        'log': log.lines,
                     })
                 info = entries[0] if entries else None
                 if info and info.get('_type') == 'url':  # listed by its link only: look the video itself up
+                    web_url(info['url'])
                     info = ydl.extract_info(info['url'], download=False)
         if not info:
             raise ValueError('There is nothing to download at this link.')
@@ -185,30 +218,28 @@ def lookup(arg):
             'choices': _choices(info),
             'voices': _voices(info),
             'subtitles': _subtitles(info),
-            'log': log.lines,
         })
     except BaseException as e:  # the app shows any failure; nothing may escape into Swift
-        return _failure(e, log)
+        return _failure(e)
 
 
 def search(arg):
     """{"query"} -> {"ok": true, "title", "entries": [...as lookup's...], "log"}: YouTube's first results."""
     log = _Log()
     try:
-        import yt_dlp
-
         args = json.loads(arg)
-        with yt_dlp.YoutubeDL(_options(log, args, extract_flat='in_playlist')) as ydl:
+        if len(args['query'].encode()) > 2048:
+            raise ValueError('Search is too long')
+        with _session(_options(log, args, extract_flat='in_playlist'), args) as ydl:
             info = ydl.extract_info(f'ytsearch{SEARCHED}:{args["query"]}', download=False)
         entries = [entry for entry in (info or {}).get('entries') or [] if entry]
         return json.dumps({
             'ok': True,
             'title': args['query'],
             'entries': [_entry(entry, item) for item, entry in enumerate(entries, start=1)],
-            'log': log.lines,
         })
     except BaseException as e:  # the app shows any failure; nothing may escape into Swift
-        return _failure(e, log)
+        return _failure(e)
 
 
 def progress(arg):
@@ -251,11 +282,23 @@ def download(arg):
         numbers = _progress[job] = {'bytes': 0, 'total': None, 'before': 0}
         expected = int(args.get('size') or 0)
 
+        available = shutil.disk_usage(args['outdir']).free
+        if expected > min(MAX_DOWNLOAD, available - DISK_RESERVE) or available < DISK_RESERVE:
+            raise StorageLimit()
+        next_space_check = 0
+
         def hook(d):
+            nonlocal next_space_check
             if job in _cancelled:
                 raise yt_dlp.utils.DownloadCancelled('Cancelled')
             if d.get('status') == 'downloading':
                 numbers['bytes'] = numbers['before'] + (d.get('downloaded_bytes') or 0)
+                if numbers['bytes'] > MAX_DOWNLOAD:
+                    raise StorageLimit()
+                if numbers['bytes'] >= next_space_check:
+                    if shutil.disk_usage(args['outdir']).free < DISK_RESERVE:
+                        raise StorageLimit()
+                    next_space_check = numbers['bytes'] + 8 * 1024**2
                 file_total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
                 numbers['total'] = int(max(expected, (numbers['before'] + file_total) if file_total else 0)) or None
             elif d.get('status') == 'finished':  # one of two files (picture, sound) is done
@@ -281,7 +324,8 @@ def download(arg):
         if args.get('subtitles'):  # one language of the video's own subtitles, saved next to it
             opts.update(writesubtitles=True, subtitleslangs=[args['subtitles']], subtitlesformat='vtt/srt/best')
         # shortcut: looks the link up again (a few seconds); keeping the lookup would save that.
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        web_url(args['url'])
+        with _session(opts, args) as ydl:
             info = _first(ydl.extract_info(args['url'], download=True))
         files = [
             {'path': d['filepath'], 'vcodec': d.get('vcodec'), 'acodec': d.get('acodec'), 'ext': d.get('ext')}
@@ -299,10 +343,9 @@ def download(arg):
             'page': info.get('webpage_url') or args['url'],
             'files': files,
             'subtitle': subtitle,
-            'log': log.lines,
         })
     except BaseException as e:  # the app shows any failure; nothing may escape into Swift
-        return _failure(e, log, cancelled=job in _cancelled)
+        return _failure(e, cancelled=job in _cancelled)
     finally:
         _progress.pop(job, None)
         _cancelled.discard(job)

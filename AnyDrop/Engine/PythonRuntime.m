@@ -9,33 +9,10 @@ static NSError *StatusError(NSString *step, PyStatus status) {
     return PythonError([NSString stringWithFormat:@"%@: %s", step, status.err_msg ? status.err_msg : "unknown error"]);
 }
 
-/// The raised Python exception as text, with its traceback; clears it. Needs the GIL.
+/// Bridge errors may carry request data and filesystem paths.
 static NSString *TakeException(void) {
-    PyObject *exception = PyErr_GetRaisedException();
-    if (exception == NULL) return @"Python failed without an exception";
-
-    NSString *text = nil;
-    PyObject *traceback = PyImport_ImportModule("traceback");
-    PyObject *lines = traceback ? PyObject_CallMethod(traceback, "format_exception", "O", exception) : NULL;
-    PyObject *separator = PyUnicode_FromString("");
-    PyObject *joined = (lines && separator) ? PyUnicode_Join(separator, lines) : NULL;
-    const char *utf8 = joined ? PyUnicode_AsUTF8(joined) : NULL;
-    if (utf8 != NULL) text = [NSString stringWithUTF8String:utf8];
-    Py_XDECREF(joined);
-    Py_XDECREF(separator);
-    Py_XDECREF(lines);
-    Py_XDECREF(traceback);
-
-    if (text == nil) {
-        PyErr_Clear();
-        PyObject *plain = PyObject_Str(exception);
-        const char *plainUtf8 = plain ? PyUnicode_AsUTF8(plain) : NULL;
-        text = plainUtf8 ? [NSString stringWithUTF8String:plainUtf8] : @"Python error";
-        Py_XDECREF(plain);
-    }
     PyErr_Clear();
-    Py_DECREF(exception);
-    return text;
+    return @"The embedded media engine could not complete this operation.";
 }
 
 /// Starts Python the way python.org's iOS guide asks. Returns nil on success.
@@ -68,20 +45,15 @@ static NSError *StartPython(void) {
     PyConfig_Clear(&config);
     if (PyStatus_Exception(status)) return StatusError(@"Python start", status);
 
-    // AnyDrop's own code (app) and its packages (app_packages) go on the import path as site folders,
-    // so any .pth files in the packages work too.
     NSError *failure = nil;
-    PyObject *site = PyImport_ImportModule("site");
+    PyObject *modulePath = PySys_GetObject("path");  // borrowed
     for (NSString *folder in @[@"app", @"app_packages"]) {
-        const char *path = [resources stringByAppendingPathComponent:folder].UTF8String;
-        PyObject *added = site ? PyObject_CallMethod(site, "addsitedir", "s", path) : NULL;
-        if (added == NULL) {
-            failure = PythonError(TakeException());
-            break;
-        }
-        Py_DECREF(added);
+        NSString *directory = [resources stringByAppendingPathComponent:folder];
+        PyObject *path = PyUnicode_DecodeFSDefault(directory.fileSystemRepresentation);
+        if (!modulePath || !path || PyList_Append(modulePath, path) < 0) failure = PythonError(TakeException());
+        Py_XDECREF(path);
+        if (failure) break;
     }
-    Py_XDECREF(site);
 
     PyEval_SaveThread();  // from now on any thread may take the GIL
     return failure;

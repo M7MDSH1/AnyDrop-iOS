@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import WebKit
 
@@ -17,6 +18,28 @@ enum FileTags {
     static let photoExportID = "photo-export-id"
     static let downloadDestination = "download-destination"
 
+    static func fingerprint(_ link: String) -> String {
+        "sha256-" + SHA256.hash(data: Data(link.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Keep common public playback identifiers. Query signatures and fragments stay off exported files.
+    static func publicPage(_ value: String) -> String? {
+        guard WebLink.parse(value) != nil, var parts = URLComponents(string: value) else { return nil }
+        let publicItems = parts.queryItems?.filter { ["v", "list", "id", "t"].contains($0.name) }
+        parts.queryItems = publicItems?.isEmpty == false ? publicItems : nil
+        parts.fragment = nil
+        return parts.url?.absoluteString
+    }
+
+    /// Upgrade older download tags in place when the user's library is opened.
+    static func protectLinks(on file: URL) {
+        if let link = get(page, of: file), publicPage(link) != link { set(page, link, on: file) }
+        if let link = get(source, of: file), link.wholeMatch(of: #/sha256-[0-9a-f]{64}/#) == nil {
+            if get(page, of: file) == nil { set(page, link, on: file) }
+            set(source, link, on: file)
+        }
+    }
+
     static func completedVideo(_ temporary: URL, id: String, destination: DownloadDestination) {
         set(photoExportID, id, on: temporary)
         set(downloadDestination, destination.rawValue, on: temporary)
@@ -24,7 +47,18 @@ enum FileTags {
 
     static func set(_ name: String, _ value: String?, on file: URL) {
         guard let value, !value.isEmpty else { return }
-        let bytes = Array(value.utf8)
+        let stored: String
+        switch name {
+        case source: stored = fingerprint(value)
+        case page:
+            guard let safe = publicPage(value) else {
+                _ = file.withUnsafeFileSystemRepresentation { removexattr($0, "com.anydrop." + name, 0) }
+                return
+            }
+            stored = safe
+        default: stored = value
+        }
+        let bytes = Array(stored.utf8)
         _ = file.withUnsafeFileSystemRepresentation { path in
             setxattr(path, "com.anydrop." + name, bytes, bytes.count, 0, 0)
         }
@@ -35,7 +69,7 @@ enum FileTags {
             guard let path else { return nil }
             let key = "com.anydrop." + name
             let size = getxattr(path, key, nil, 0, 0, 0)
-            guard size > 0 else { return nil }
+            guard size > 0, size <= 65536 else { return nil }
             var bytes = [UInt8](repeating: 0, count: size)
             guard getxattr(path, key, &bytes, size, 0, 0) == size else { return nil }
             return String(decoding: bytes, as: UTF8.self)
@@ -54,10 +88,14 @@ enum Subtitles {
 
     static let folder = URL.applicationSupportDirectory.appendingPathComponent("Subtitles", isDirectory: true)
 
+    static let maxBytes = 4 * 1024 * 1024
+
     static func isFile(_ file: URL) -> Bool { ["srt", "vtt"].contains(file.pathExtension.lowercased()) }
 
     /// Keeps [file], from a download, as [video]'s subtitles.
     static func keep(_ file: URL, for video: URL) {
+        guard isFile(file), let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size <= maxBytes else { return }
         let name = UUID().uuidString + "." + file.pathExtension
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -69,7 +107,12 @@ enum Subtitles {
     }
 
     static func file(of video: URL) -> URL? {
-        FileTags.get(FileTags.subtitles, of: video).map { folder.appendingPathComponent($0) }
+        guard let name = FileTags.get(FileTags.subtitles, of: video),
+              !name.contains("/"), !name.contains("\\"), let dot = name.lastIndex(of: "."),
+              UUID(uuidString: String(name[..<dot])) != nil else { return nil }
+        let file = folder.appendingPathComponent(name)
+        guard isFile(file) else { return nil }
+        return try? Downloader.outputFile(file.path, in: folder)
     }
 
     /// Deletes [video]'s subtitles, before the video goes.
@@ -79,7 +122,10 @@ enum Subtitles {
 
     /// [video]'s subtitles, in order; none when it has none.
     static func cues(of video: URL) -> [Cue] {
-        guard let file = file(of: video), let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        guard let file = file(of: video), let handle = try? FileHandle(forReadingFrom: file) else { return [] }
+        defer { try? handle.close() }
+        guard let bytes = try? handle.read(upToCount: maxBytes + 1), bytes.count <= maxBytes,
+              let text = String(data: bytes, encoding: .utf8) else { return [] }
         return cues(in: text)
     }
 
@@ -99,7 +145,10 @@ enum Subtitles {
                 .replacingOccurrences(of: "&gt;", with: ">")
                 .replacingOccurrences(of: "&nbsp;", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !words.isEmpty { cues.append(Cue(start: start, end: end, text: words)) }
+            if !words.isEmpty, start >= 0, end >= start, end.isFinite {
+                cues.append(Cue(start: start, end: end, text: words))
+                if cues.count == 50000 { break }
+            }
         }
         return cues
     }
@@ -131,36 +180,29 @@ enum SignIns {
         Task { _ = await read(waiting: 60) }
     }
 
-    /// The Browser's cookies as a cookies.txt for yt-dlp, or nil when there are none. The caller deletes it.
-    @MainActor static func cookieFile() async -> URL? {
-        await read().flatMap(cookieFile(for:))
+    @MainActor static func cookies(for link: String) async -> [[String: Any]] {
+        guard let url = WebLink.parse(link) else { return [] }
+        return scoped(await read() ?? [], for: url)
     }
 
-    /// Known Browser sign-ins use yt-dlp's cookie jar, including when the resource has a file extension.
     @MainActor static func hasKnownCookies(for url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        return known?.contains { cookie in
-            let domain = domain(of: cookie).lowercased()
-            return host == domain || (cookie.domain.hasPrefix(".") && host.hasSuffix("." + domain))
-        } == true
+        known?.contains { matches($0, url) } == true
     }
 
-    /// [cookies] as a cookies.txt for yt-dlp, or nil when there are none. The caller deletes it.
-    static func cookieFile(for cookies: [HTTPCookie]) -> URL? {
-        guard !cookies.isEmpty else { return nil }
-        var lines = ["# Netscape HTTP Cookie File"]
-        for cookie in cookies {
-            let expires = Int(cookie.expiresDate?.timeIntervalSince1970 ?? 0)
-            lines.append([cookie.domain, cookie.domain.hasPrefix(".") ? "TRUE" : "FALSE", cookie.path,
-                          cookie.isSecure ? "TRUE" : "FALSE", String(expires), cookie.name, cookie.value]
-                .joined(separator: "\t"))
-        }
-        let file = URL.temporaryDirectory.appendingPathComponent("cookies-\(UUID().uuidString).txt")
-        do {
-            try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
-            return file
-        } catch {
-            return nil
+    private static func matches(_ cookie: HTTPCookie, _ url: URL) -> Bool {
+        guard let host = url.host?.lowercased(),
+              !cookie.isSecure || url.scheme?.lowercased() == "https",
+              cookie.expiresDate.map({ $0 > Date() }) ?? true else { return false }
+        let domain = domain(of: cookie).lowercased()
+        return host == domain || (cookie.domain.hasPrefix(".") && host.hasSuffix("." + domain))
+    }
+
+    static func scoped(_ cookies: [HTTPCookie], for url: URL) -> [[String: Any]] {
+        cookies.filter { matches($0, url) }.map { cookie in
+            var fields: [String: Any] = ["name": cookie.name, "value": cookie.value, "domain": cookie.domain,
+                                          "path": cookie.path, "secure": cookie.isSecure, "httpOnly": cookie.isHTTPOnly]
+            if let expiry = cookie.expiresDate { fields["expires"] = Int(expiry.timeIntervalSince1970) }
+            return fields
         }
     }
 
@@ -215,7 +257,7 @@ enum SignIns {
             heard = question
             known = fresh
         }
-        return fresh
+        return known
     }
 
     /// What [ask] gives, or nil when WebKit hasn't answered within [seconds]: its cookie store sometimes never

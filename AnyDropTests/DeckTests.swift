@@ -8,7 +8,7 @@ final class DeckTests: XCTestCase {
             XCTAssertTrue(Store.isSearch(words), words)
         }
         for link in ["look at this https://youtu.be/x", "content://media/1", "www.example.org", "youtube.com/watch?v=x",
-                     "magnet:?xt=urn:btih:x", "v1.2", "   "] {
+                     "mailto:reader@example.org", "magnet:?xt=urn:btih:x", "v1.2", "   "] {
             XCTAssertFalse(Store.isSearch(link), link)
         }
     }

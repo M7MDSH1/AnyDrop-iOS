@@ -317,9 +317,9 @@ struct BrowserView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .task(id: state) {
-                // The offer goes after 12 seconds, the done message after 6.
-                guard state != .working else { return }
-                try? await Task.sleep(for: .seconds(state == .offer ? 12 : 6))
+                // Leave the offer up until it is acted on, dismissed or the page changes.
+                guard state == .done else { return }
+                try? await Task.sleep(for: .seconds(6))
                 if !Task.isCancelled, tab.translation == state { tab.translation = nil }
             }
         }

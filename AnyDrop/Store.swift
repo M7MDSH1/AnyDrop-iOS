@@ -109,13 +109,17 @@ final class Store {
     init(backgroundDownloads: BackgroundDownloader? = nil) {
         self.backgroundDownloads = backgroundDownloads
         // Restore the queue first, so callbacks from an earlier process have jobs to match.
-        let saved = UserDefaults.standard.data(forKey: "downloads")
-            .flatMap { try? JSONDecoder().decode([Job.Saved].self, from: $0) } ?? []
-        jobs = saved.map { Job($0) }
-        Downloader.discardAll(but: Set(saved.map(\.id)))
         playlists = UserDefaults.standard.data(forKey: "playlists")
             .flatMap { try? JSONDecoder().decode([Playlist].self, from: $0) } ?? []
         photos.libraryChanged = { [weak self] in self?.reloadLibrary() }
+        restoreQueue()
+    }
+
+    private func restoreQueue() {
+        let saved = PrivateState.load([Job.Saved].self, .downloads) ?? []
+        guard !PrivateState.unreadable.contains(.downloads) else { return }
+        jobs = saved.map { Job($0) } + jobs.filter { job in !saved.contains { $0.id == job.id } }
+        Downloader.discardAll(but: Set(jobs.map(\.id)))
         if let backgroundDownloads {
             restoring = true
             reloadLibrary()
@@ -131,7 +135,7 @@ final class Store {
     /// "youtube.com/watch?v=…") is looked up.
     nonisolated static func isSearch(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !text.contains("://"), !text.lowercased().hasPrefix("magnet:") else { return false }
+        guard !text.isEmpty, !text.contains("://"), text.firstMatch(of: #/^[A-Za-z][A-Za-z0-9+.\-]*:/#) == nil else { return false }
         return text.wholeMatch(of: #/[\-\p{L}\p{N}]+(\.[\-\p{L}\p{N}]+)+(/\S*)?/#) == nil
     }
 
@@ -142,7 +146,12 @@ final class Store {
         guard !text.isEmpty else { return }
         let searching = Self.isSearch(text)
         // A link in other words: "look at this https://…".
-        let link = searching ? text : text.firstMatch(of: #/https?://\S+/#).map { String($0.output) } ?? text
+        let candidate = searching ? text : text.firstMatch(of: #/https?://\S+/#).map { String($0.output) } ?? text
+        let link = !searching && URLComponents(string: candidate)?.scheme == nil ? "https://" + candidate : candidate
+        guard searching ? link.utf8.count <= 2048 : WebLink.parse(link) != nil else {
+            lookup = .failed(link: candidate, message: URLError(.badURL).localizedDescription)
+            return
+        }
         self.link = link
         lookup = .looking(link)
         voice = nil
@@ -162,8 +171,7 @@ final class Store {
                                           thumbnail: nil, choices: [.best(upTo: 0)]))
                 } else {
                     // The Browser's sign-ins, for sites that only show a video to signed-in people.
-                    let cookies = await SignIns.cookieFile()
-                    defer { if let cookies { try? FileManager.default.removeItem(at: cookies) } }
+                    let cookies = await SignIns.cookies(for: link)
                     result = .found(try await Downloader.lookup(link, cookies: cookies, playlist: playlist))
                 }
             } catch {
@@ -236,8 +244,9 @@ final class Store {
 
     /// The library's videos from [link] itself (not from one of its items), oldest first.
     private func copies(of link: String) -> [URL] {
-        library.reversed().filter {
-            isVideo($0) && FileTags.get(FileTags.source, of: $0) == link && FileTags.get(FileTags.item, of: $0) == nil
+        let fingerprint = FileTags.fingerprint(link)
+        return library.reversed().filter {
+            isVideo($0) && FileTags.get(FileTags.source, of: $0) == fingerprint && FileTags.get(FileTags.item, of: $0) == nil
         }
     }
 
@@ -284,7 +293,8 @@ final class Store {
 
     private func runNext() {
         // Persist the job before giving it to the system's downloader.
-        UserDefaults.standard.set(try? JSONEncoder().encode(jobs.map(\.saved)), forKey: "downloads")
+        guard !PrivateState.unreadable.contains(.downloads) else { return }
+        PrivateState.save(jobs.map(\.saved), .downloads)
         if running == nil, native == nil, !restoring, active || backgroundDownloads == nil,
            let job = jobs.first(where: { $0.state == .waiting }) {
             if let backgroundDownloads, let url = nativeURL(for: job) {
@@ -303,6 +313,7 @@ final class Store {
     func setActive(_ active: Bool) {
         self.active = active
         if active {
+            if PrivateState.unreadable.contains(.downloads) { restoreQueue() }
             reloadLibrary()
             runNext()
         }
@@ -401,7 +412,7 @@ final class Store {
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
-        let cookies = await SignIns.cookieFile()
+        let cookies = await SignIns.cookies(for: job.link)
         do {
             _ = try await Downloader.download(job.link, job.choice, title: job.title, into: Self.folder, id: job.id,
                                               item: job.item, cookies: cookies, voice: job.voice,
@@ -419,7 +430,6 @@ final class Store {
                 job.state = .failed(error.localizedDescription)
             }
         }
-        if let cookies { try? FileManager.default.removeItem(at: cookies) }
         watcher.cancel()
         running = nil
         runNext()
@@ -427,11 +437,12 @@ final class Store {
 
     /// Reads the library from Documents again: files can also come and go in the Files app.
     func reloadLibrary() {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey]
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey]
         let files = (try? FileManager.default.contentsOfDirectory(
             at: Self.folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)) ?? []
         let dated = files.compactMap { file -> (URL, Date)? in
-            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+            FileTags.protectLinks(on: file)
             return (file, values.creationDate ?? .distantPast)
         }
         library = dated.sorted { $0.1 > $1.1 }.map { $0.0 }

@@ -408,7 +408,7 @@ private struct EntryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: entry.thumbnail.flatMap(URL.init(string:))) { image in
+            AsyncImage(url: entry.thumbnail.flatMap(WebLink.parse)) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 Color.field.overlay {
