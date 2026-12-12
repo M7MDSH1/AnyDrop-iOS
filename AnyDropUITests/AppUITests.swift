@@ -98,7 +98,16 @@ final class AppUITests: XCTestCase {
             if shared.waitForExistence(timeout: 8) && shared.isHittable { shared.tap() }
         }
         XCTAssertTrue(folder.waitForExistence(timeout: 15) && folder.isHittable)
-        folder.tap()
+        let tile = app.cells.containing(.staticText, identifier: destination).firstMatch
+        if tile.exists && tile.isHittable {
+            tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        } else {
+            // The icon opens the folder. The filename below it can receive taps without navigating.
+            folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                .withOffset(CGVector(dx: 0, dy: -40)).tap()
+        }
+        let previousFolderItem = app.cells.containing(.staticText, identifier: name).firstMatch
+        XCTAssertTrue(previousFolderItem.waitForNonExistence(timeout: 10))
         let save = app.buttons["Save"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 10) && save.isEnabled)
         keepScreenshot(app, "files-export-destination")
