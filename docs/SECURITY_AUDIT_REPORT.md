@@ -111,7 +111,8 @@ transfer is checked by SHA-256. On this Windows host Xcode and an attached iPhon
 
 | Check | Current result |
 |---|---|
-| Post-change simulator app launch, engine, full regression suite and fresh IPA | NOT TESTED — awaiting CI |
+| Initial post-change simulator suite | PASS — 45 tests and 18 UI cases passed. A separate UI test confirmed Photos denial preserves the video and that the system file picker completes. The first host-side audit could not locate the external copy to verify its bytes. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49011394908) |
+| Final simulator suite and fresh IPA | NOT TESTED — awaiting CI |
 | Physical install, free Apple ID signing, lifecycle and Sideloadly | BLOCKED — pending a physical iPhone |
 | Production device packet capture, Instruments peak memory, constrained-disk and permission-revocation tests | NOT TESTED |
 | App-owned password storage, production shell execution and paid signing capabilities | NOT APPLICABLE |

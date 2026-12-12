@@ -89,11 +89,14 @@ final class AppUITests: XCTestCase {
         app.buttons["library.more.\(name)"].tap()
         app.buttons["Save to Files"].tap()
         let save = app.buttons["Save"].firstMatch
-        if !save.waitForExistence(timeout: 8) || !save.isEnabled {
-            let local = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'On My iPhone'")).firstMatch
-            if local.exists && local.isHittable { local.tap() }
+        let local = app.cells.containing(.staticText, identifier: "On My iPhone").firstMatch
+        if !local.waitForExistence(timeout: 4) {
+            let browse = app.navigationBars.buttons["Browse"].firstMatch
+            if browse.exists && browse.isHittable { browse.tap() }
         }
+        if local.waitForExistence(timeout: 4) && local.isHittable { local.tap() }
         XCTAssertTrue(save.waitForExistence(timeout: 20) && save.isEnabled)
+        keepScreenshot(app, "files-export-destination")
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 20))
         XCTAssertTrue(libraryItem(app, name).exists)

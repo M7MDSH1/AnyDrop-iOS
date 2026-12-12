@@ -118,15 +118,20 @@ jobs:
           app_data=$(xcrun simctl get_app_container "$UDID" com.anydrop.app data)
           python3 - "$UDID" "$app_data" <<'PY'
           from pathlib import Path
-          import hashlib, sys
-          containers = Path.home() / 'Library/Developer/CoreSimulator/Devices' / sys.argv[1] / 'data/Containers'
+          import hashlib, sys, time
+          data = Path.home() / 'Library/Developer/CoreSimulator/Devices' / sys.argv[1] / 'data'
           app = Path(sys.argv[2]).resolve()
           expected = hashlib.sha256(Path('Fixtures/progressive.mp4').read_bytes()).digest()
-          matches = [p for p in containers.rglob('audit-files-*.mp4') if app not in p.resolve().parents
-                     and p.is_file() and hashlib.sha256(p.read_bytes()).digest() == expected]
-          if not matches:
+          for _ in range(6):
+              matches = [p for p in data.rglob('audit-files-*.mp4')
+                         if p.is_file() and app not in p.resolve().parents
+                         and hashlib.sha256(p.read_bytes()).digest() == expected]
+              if matches:
+                  print('Verified exported MP4 bytes outside the application container.')
+                  break
+              time.sleep(3)
+          else:
               raise SystemExit('Exported fixture not verified in the external Files provider')
-          print('Verified exported MP4 bytes outside the application container.')
           PY
 
       - name: The Deck in light mode
