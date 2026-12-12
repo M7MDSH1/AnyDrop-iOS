@@ -116,10 +116,12 @@ transfer is checked by SHA-256. On this Windows host Xcode and an attached iPhon
 | Initial post-change simulator suite | PASS — 45 tests and 18 UI cases passed. A separate UI test confirmed Photos denial preserves the video and that the system file picker completes. The first host-side audit could not locate the external copy to verify its bytes. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49011394908) |
 | Extended simulator suite | FAIL — 47 XCTest cases and 17 UI cases passed, and one UI case missed the translation offer. XCTest spent 60 seconds waiting for the app to idle after successful page loading. The offer previously expired after 12 seconds. It now remains until the user dismisses it, acts on it or navigates. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49014864634) |
 | Extended unsigned IPA | PASS — built arm64 for iOS 18 or later, passed CI and independent local inspection, contained 4,375 entries and produced zero Gitleaks indicators in the expanded payload. |
-| Simulator build and primary regression suite on the candidate | PASS — the complete primary group passed after the translation offer change. [Candidate Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49018982689) |
-| Candidate release IPA | PASS — arm64 release build with 4,375 entries. Confirmed app, share extension, add-only Photos, web-only ATS, Python 3.15.3 and OpenSSL 3.5.10. Verified GitHub artifact and IPA SHA-256 independently. Gitleaks matched zero indicators in CI and in the downloaded extraction. |
+| Simulator build and primary regression suite on the candidate | PASS — 47 XCTest and 18 primary UI cases passed after the translation offer change. A separate denied-Photos and Files UI case also passed. [Candidate Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49018982689) |
+| Candidate release IPA | PASS — arm64 release build with 4,375 entries. Confirmed app, share extension, add-only Photos, web-only ATS, Python 3.15.3 and OpenSSL 3.5.10. Verified GitHub artifact archive SHA-256 `574bf04456932596ebd7dde1edabb157857aae3c3555b27d4434d15c1c093fe5` and IPA SHA-256 `882b126efcad12c68a47c3e89f9faa48fec20696c7ea96e05bcfbe85f8c1b929` independently. Gitleaks matched zero indicators in CI and in the downloaded extraction. [CI artifact](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/49018982689/artifacts/16636324444) |
+| Working tree and reachable Git history at the Files test revision | PASS — Gitleaks 8.30.1 redacted scan returned zero indicators across the worktree and 41 commits with patches. |
 | Physical install, free Apple ID signing, lifecycle and Sideloadly | BLOCKED — pending a physical iPhone |
 | Production device packet capture, Instruments peak memory, physical constrained-disk and permission-revocation tests | NOT TESTED |
+| Live provider validation for the removed extractor sites | NOT TESTED — verified the publisher-link fallback using authorized fixtures. |
 | App-owned password storage, production shell execution and paid signing capabilities | NOT APPLICABLE |
 
 Web browsing intentionally reaches destinations the user opens. The system owns routing during
@@ -147,7 +149,7 @@ PASS describes the environment and checks in the evidence column. Hardware valid
 | 10. Local media library | PASS | Filtering, editing, compression, playlists, audio and duplicate handling. |
 | 11. Media and subtitle integrity | PASS | SHA-256 comparisons for direct files, exact bytes for the publisher link, subtitle text and timing. |
 | 12. Save to Photos | PASS | Add-only Photos, including automatic Photos-only and dual destinations on the simulator. |
-| 13. Export to Files | FAIL | The picker and Save UI succeeded, and subtitle export snapshots passed. The screenshot confirmed the default destination was AnyDrop's own Files folder. The audit added explicit navigation to the local provider and is rechecking the external copy. |
+| 13. Export to Files | FAIL | The picker and Save UI succeeded, and subtitle export snapshots passed. The screenshot confirmed the default destination was AnyDrop's own Files folder. The independent copy is being rechecked with a separate folder exposed through the native Files picker. |
 | 14. Portrait and landscape | PASS | Both landscape orientations and portrait. Deck choice and browser draft persisted. |
 | 15. Full-screen playback | PASS | Rotated full-screen video with subtitles and controls. |
 | 16. Arabic RTL | PASS | Arabic tab navigation, handoff, library and rotation. |
