@@ -4,28 +4,34 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PYTHON_VERSION=3.15.2
-PACKAGES=(yt-dlp==2026.12.6 certifi==2026.11.20)
+PYTHON_VERSION=3.15.3
+PYTHON_SHA256=0b397be1701f9a82169a0105fb726ec094b42cf0c8e8e53a0a23eb459481278e
 
-if [ ! -d Python.xcframework ]; then
+if [ ! -f Python.xcframework/.anydrop-"$PYTHON_SHA256" ]; then
   work=$(mktemp -d)
   curl -fsSL -o "$work/python.tar.gz" \
     "https://www.python.org/ftp/python/$PYTHON_VERSION/python-$PYTHON_VERSION-iOS-XCframework.tar.gz"
-  shasum -a 256 "$work/python.tar.gz"
+  printf '%s  %s\n' "$PYTHON_SHA256" "$work/python.tar.gz" | shasum -a 256 -c -
   tar -xzf "$work/python.tar.gz" -C "$work"
+  touch "$work/Python.xcframework/.anydrop-$PYTHON_SHA256"
+  if [ -d Python.xcframework ]; then mv Python.xcframework "$work/previous"; fi
   mv "$work/Python.xcframework" .
   rm -rf "$work"
 fi
 # CPython's own test suite is 170 of the app's 280 MB, and AnyDrop never runs it.
 find Python.xcframework -type d -path "*/lib/python${PYTHON_VERSION%.*}/test" -prune -exec rm -rf {} +
 
+# Drop CPython's compiled test extensions before install_python wraps each one as a signed framework.
+find Python.xcframework -type f -path '*/lib-dynload/*' \
+  \( -name '_test*.so' -o -name '_xxtest*.so' -o -name '_ctypes_test.*.so' -o -name 'xxlimited*.so' -o -name 'xxsubtype.*.so' \) -delete
+
 # Pure-Python packages, the same for device and simulator. A venv keeps pip off the system Python.
 venv=$(mktemp -d)
 python3 -m venv "$venv"
 for platform in iphoneos iphonesimulator; do
   rm -rf "app_packages.$platform"
-  "$venv/bin/pip" install --quiet --disable-pip-version-check --no-deps --only-binary=:all: \
-    --python-version 3.15 --target "app_packages.$platform" "${PACKAGES[@]}"
+  "$venv/bin/pip" --isolated install --index-url https://pypi.org/simple --require-hashes --quiet --disable-pip-version-check --no-deps --only-binary=:all: \
+    --python-version 3.15 --target "app_packages.$platform" -r scripts/requirements-ios.txt
   rm -rf "app_packages.$platform/bin" "app_packages.$platform/share"
 done
 rm -rf "$venv"

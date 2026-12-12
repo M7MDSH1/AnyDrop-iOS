@@ -64,6 +64,9 @@ final class BackgroundDownloadTests: XCTestCase {
                                    headerFields: ["Content-Type": "text/html"])
         XCTAssertThrowsError(try BackgroundDownloader.validate(partial, file: file))
         XCTAssertThrowsError(try BackgroundDownloader.validate(html, file: file))
+        let short = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                    headerFields: ["Content-Length": "10"])
+        XCTAssertThrowsError(try BackgroundDownloader.validate(short, file: file))
     }
 
     private func fixtureURL(_ name: String) throws -> URL {

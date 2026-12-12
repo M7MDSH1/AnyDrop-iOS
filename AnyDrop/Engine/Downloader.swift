@@ -133,13 +133,13 @@ enum Downloader {
 
     /// Looks [link] up: its title and what can be downloaded from it. [cookies] is the Browser's sign-ins;
     /// [playlist] lists the playlist a video's link names instead of the video.
-    static func lookup(_ link: String, cookies: URL? = nil, playlist: Bool = false) async throws -> Found {
+    static func lookup(_ link: String, cookies: [[String: Any]] = [], playlist: Bool = false) async throws -> Found {
         var argument: [String: Any] = ["url": link]
-        if let cookies { argument["cookies"] = cookies.path }
+        argument["cookies"] = cookies
         if playlist { argument["playlist"] = true }
         let reply = try decode(try await PythonEngine.call("lookup", argument, on: PythonEngine.lookups))
         return Found(
-            link: link, title: reply.title ?? "", thumbnail: reply.thumbnail.flatMap(URL.init(string:)),
+            link: link, title: reply.title ?? "", thumbnail: reply.thumbnail.flatMap(WebLink.parse),
             uploader: reply.uploader, choices: reply.choices ?? [], entries: reply.entries ?? [],
             voices: reply.voices ?? [], subtitles: reply.subtitles ?? [])
     }
@@ -159,13 +159,17 @@ enum Downloader {
     /// call with the same [id] goes on from where it stopped, and discard(_:) deletes what it kept.
     static func download(
         _ link: String, _ choice: Choice, title: String, into folder: URL, id: String = UUID().uuidString,
-        item: Int? = nil, cookies: URL? = nil, voice: String? = nil, subtitles: String? = nil, keepPartial: Bool = false,
+        item: Int? = nil, cookies: [[String: Any]] = [], voice: String? = nil, subtitles: String? = nil, keepPartial: Bool = false,
         location: DownloadDestination? = nil,
         joining: @escaping @MainActor () -> Void = {}
     ) async throws -> URL {
+        guard UUID(uuidString: id) != nil else { throw URLError(.badURL) }
         let work = workFolder(id)
         do {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            guard try work.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+                throw URLError(.noPermissionsToReadFile)
+            }
             let output = try await download(link, choice, title: title, into: folder, id: id, item: item,
                                             cookies: cookies, voice: voice, subtitles: subtitles, location: location, in: work,
                                             joining: joining)
@@ -183,11 +187,12 @@ enum Downloader {
     }
 
     static func hasWork(_ id: String) -> Bool {
-        FileManager.default.fileExists(atPath: workFolder(id).path)
+        UUID(uuidString: id) != nil && FileManager.default.fileExists(atPath: workFolder(id).path)
     }
 
     /// Deletes what download [id] kept, when it won't go on.
     static func discard(_ id: String) {
+        guard UUID(uuidString: id) != nil else { return }
         try? FileManager.default.removeItem(at: workFolder(id))
     }
 
@@ -195,13 +200,20 @@ enum Downloader {
     static func discardAll(but ids: Set<String>) {
         let temporary = FileManager.default.temporaryDirectory
         for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
-        where name.hasPrefix("download-") && !ids.contains(String(name.dropFirst("download-".count))) {
+        where name.hasPrefix("download-") || name.hasPrefix("cookies-") {
+            if name.hasPrefix("cookies-"), name.hasSuffix(".txt"),
+               UUID(uuidString: String(name.dropFirst(8).dropLast(4))) != nil {
+                try? FileManager.default.removeItem(at: temporary.appendingPathComponent(name))
+                continue
+            }
+            let id = String(name.dropFirst("download-".count))
+            guard name.hasPrefix("download-"), UUID(uuidString: id) != nil, !ids.contains(id) else { continue }
             try? FileManager.default.removeItem(at: temporary.appendingPathComponent(name))
         }
     }
 
     private static func download(
-        _ link: String, _ choice: Choice, title: String, into folder: URL, id: String, item: Int?, cookies: URL?,
+        _ link: String, _ choice: Choice, title: String, into folder: URL, id: String, item: Int?, cookies: [[String: Any]],
         voice: String?, subtitles: String?, location: DownloadDestination?, in work: URL, joining: @escaping @MainActor () -> Void
     ) async throws -> URL {
         var argument: [String: Any] = ["id": id, "url": link, "outdir": work.path, "format": choice.format]
@@ -209,7 +221,7 @@ enum Downloader {
         // A choice with no format of its own is the best up to its height (Choice.best(upTo:)).
         if choice.format.isEmpty, let height = choice.height { argument["maxheight"] = height }
         if let item { argument["item"] = item }
-        if let cookies { argument["cookies"] = cookies.path }
+        argument["cookies"] = cookies
         if let voice {
             argument["voice"] = voice
             argument["audio"] = choice.isAudio
@@ -219,8 +231,14 @@ enum Downloader {
         let reply = try decode(data)
         try Task.checkCancellation()
 
-        let files = (reply.files ?? []).map { (url: URL(fileURLWithPath: $0.path), vcodec: $0.vcodec, acodec: $0.acodec) }
-        for file in files { try refuseMpegTS(file.url) }
+        let subtitle = try reply.subtitle.map { try outputFile($0, in: work) }
+        let files = try (reply.files ?? []).map { (url: try outputFile($0.path, in: work), vcodec: $0.vcodec, acodec: $0.acodec) }
+        for file in files {
+            guard ["mp4", "m4v", "mov", "webm", "mkv", "flv", "avi", "mpeg", "mpg", "ts", "3gp",
+                   "m4a", "mp3", "aac", "flac", "wav", "ogg", "opus", "weba", "m4s", "f4v"]
+                .contains(file.url.pathExtension.lowercased()) else { throw URLError(.cannotDecodeContentData) }
+            try refuseMpegTS(file.url)
+        }
         let picture = files.first { $0.acodec == "none" && $0.vcodec != "none" }
         let sound = files.first { $0.vcodec == "none" && $0.acodec != "none" }
         var result: URL
@@ -248,8 +266,18 @@ enum Downloader {
         FileTags.set(FileTags.item, item.map(String.init), on: output)
         FileTags.set(FileTags.page, reply.page, on: output)
         FileTags.set(FileTags.creator, reply.uploader, on: output)
-        if let subtitle = reply.subtitle { Subtitles.keep(URL(fileURLWithPath: subtitle), for: output) }
+        if let subtitle { Subtitles.keep(subtitle, for: output) }
         return output
+    }
+
+    static func outputFile(_ path: String, in folder: URL) throws -> URL {
+        let file = URL(fileURLWithPath: path)
+        guard path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
+              file.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+                == folder.resolvingSymlinksInPath().standardizedFileURL.path,
+              let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { throw URLError(.badServerResponse) }
+        return file
     }
 
     /// How far download [id] has got: bytes so far, and the expected total when known.
@@ -290,9 +318,15 @@ enum Downloader {
 
     /// A title as a file name that stays in its folder: no "/" or ":", no dots or spaces at the ends, 80 at most.
     static func fileName(from title: String) -> String {
-        let name = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        return String(name.prefix(80))
+        let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:\\"))
+        let cleaned = title.components(separatedBy: unsafe).joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        var name = ""
+        for character in cleaned.prefix(80) {
+            guard name.utf8.count + String(character).utf8.count <= 220 else { break }
+            name.append(character)
+        }
+        return name
     }
 
     /// HLS often comes as MPEG-TS, which can't become an iPhone video without ffmpeg.

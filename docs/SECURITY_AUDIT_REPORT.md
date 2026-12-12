@@ -1,0 +1,101 @@
+# AnyDrop iOS security and stability audit
+
+Audit started on 12 December 2026 (Riyadh). Baseline: v0.5.0 at
+`2808e7fa2786c3e6a1dc8adb07d9723c80a4f0d2`. Scope includes both iOS targets, Swift/ObjC/Python
+and JavaScript integrations, fixture server, plists, build inputs, release workflow, reachable Git
+history and the packaged application. Review used the storage, network, platform, code and privacy
+controls in [OWASP MASVS](https://mas.owasp.org/MASVS/) and [MASTG](https://mas.owasp.org/MASTG/).
+
+## Findings and remediation
+
+| Severity | Finding and impact | Treatment |
+|---|---|---|
+| High | The bridge temporarily serialized the complete WebKit cookie store into a plaintext file. Interruption could leave reusable sessions in app storage. | Pass matching cookies in memory. Preserve domain, path, expiry and Secure attributes. Retire legacy UUID-named jars on startup. No evidence of past disclosure was found. |
+| Medium | User URLs and exception traces could expose private query parameters in diagnostics or exported file metadata. Queue and browser preferences held complete addresses. | Suppress raw extractor diagnostics, fingerprint duplicate sources, remove non-playback query parameters and fragments from page tags, migrate URL-bearing state to backup-excluded protected storage. |
+| Medium | The bridge trusted extractor output paths and externally supplied subtitle file tags. | Check direct regular children, reject symbolic links and unsupported output types, validate subtitle identifiers, limit sidecar reads, bound names by UTF-8 bytes. |
+| Medium | Indirect network destinations and redirects had no application-level limits in the Python engine. | Limit transport to HTTP(S), check resolved connection candidates, constrain local access to the explicitly selected local origin, retain normal TLS checks. |
+| Medium | Runtime downloads lacked enforced digests and workflow actions used moving tags. | Pin both action SHAs, disable persisted checkout credentials, verify the upstream iOS framework and both wheels before use. |
+| Medium | Baseline packaged Python 3.15.2 with OpenSSL 3.5.9 in its TLS module. The OpenSSL 3.5 advisory list includes fixes in 3.5.10. | Adopt the PSF 3.15.3 binary, independently match its published digest, and inspect the device TLS module for 3.5.10. |
+| Low | External links accepted more than the documented route, and the share pasteboard could synchronize across devices. | Validate the route and web destination, restrict release pages to the repository, set local-only expiring share clipboard items. |
+| Low | Large transfers, subtitle parsing and temporary artifacts had limited app-level bounds. The baseline IPA shipped compiled Python test extensions. | Apply an 8 GiB per-download limit, reserve free space in the foreground engine, cap subtitle reads at 4 MiB, exclude the test extensions, and inspect packaged IPAs in CI. |
+| Informational | Explicitly saved media, titles and page paths are personal data. An OS background session can follow HTTPS redirects while the app is suspended. | See residual risks and device checks below. |
+
+No confirmed Critical finding. No evidence of an active exposed credential. No history rewriting,
+credential rotation, new paid capability, analytics SDK, third-party signing service or signing secret.
+
+## Privacy and trust boundaries
+
+- Browser pages, their subresources and cookies use WebKit. HTTP sites are supported through
+  `NSAllowsArbitraryLoadsInWebContent`. Native ATS has no global exception. The embedded Python
+  runtime uses its own trust store and supports user-selected HTTP sources. An HTTP site can see
+  its traffic in cleartext on the network. Browser searches use Google, media searches use YouTube,
+  and the translation feature loads Google Translate when enabled.
+- Media extractors, media CDNs, thumbnail hosts and subtitle providers receive the requests required
+  by the selected media. Site cookies accompany matching requests according to their policy. The
+  system background session disables shared credential/cookie storage. GitHub's releases API
+  receives version checks. No app-operated history upload or telemetry endpoint was identified.
+- App documents are deliberately visible in Files. Photos uses add-only authorization. Export to Files
+  uses a document picker and user-selected destination. A journal records Photos submissions before
+  destructive cleanup. App-owned URL state uses iOS protection until first unlock. OS-managed WebKit
+  data stays in WebKit. AnyDrop has no app-owned account password or API key requiring a Keychain entry.
+- Source review found no app-built shell command containing media input. iOS uses AVFoundation for
+  joins, edits and playback. No bundled ffmpeg executable, Swift package graph or npm distribution.
+  The isolated interpreter loads packaged code and wheels. Plugins, script runtimes, extractor disk
+  caches and startup-file execution from the application package directories are disabled.
+- CI uses read-only contents permission, controlled media, a fresh macOS runner and an unsigned
+  device build. Build and test evidence is uploaded with limited retention. Public CI logs contain
+  toolchain and runner paths. The workflow has no release publishing or external signing write access.
+
+## Evidence before the changes
+
+| Check | Result | Evidence |
+|---|---|---|
+| Baseline simulator build and execution | PASS | 39 unit/integration cases passed, 2 optional fixtures skipped, 18 UI cases passed on the exact baseline. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/48597932467) |
+| Baseline unsigned device build | PASS | Same run. API archive digest verified before extraction. Inspected 5,892 IPA entries, SHA-256 `85cc127a1634ece502f450bbe6856b793133ef55f736e940305afc5886d0ee24`. Confirmed app, share extension, Python, add-only Photos and web-only ATS exception. Compiled CPython test modules found. |
+| Secret scanning | PASS | Gitleaks 8.30.1 with 100% redaction. Both directory scan and git scan with all reachable refs returned zero findings. Git scan reported 34 commits with patches. No signing file or developer home path found in the checked source. Fixture login cookie is synthetic. |
+| Runtime distributions | PASS | pip-audit 2.10.1 checked yt-dlp 2026.12.6 and certifi 2026.11.20. No known advisories for these two exact distributions. The IPA contains only those two wheel distributions. |
+| Local engine regression | PASS | On the host, the packaged wheel versions retrieved page, DASH, subtitle and authenticated fixture metadata. Authenticated download matched all 122,596 fixture bytes. |
+
+Dependency references: [PSF iOS archive and SHA-256](https://www.python.org/downloads/release/python-3153/),
+[OpenSSL 3.5 advisories](https://openssl-library.org/news/vulnerabilities-3.5/),
+[yt-dlp security advisories](https://github.com/yt-dlp/yt-dlp/security/advisories).
+The PSF framework digest was `0b397be1701f9a82169a0105fb726ec094b42cf0c8e8e53a0a23eb459481278e`.
+
+## Validation scope and remaining risks
+
+The revised CI runs the existing XCTest and UI suites and sends both previously optional transfer
+fixtures to XCTest. The large fixture is a valid repository MP4 with a 256 MiB padding box. The
+transfer is checked by SHA-256. On this Windows host Xcode and an attached iPhone are unavailable.
+
+| Check | Current result |
+|---|---|
+| Post-change simulator app launch, engine, full regression suite and fresh IPA | NOT TESTED — awaiting CI |
+| Physical install, free Apple ID signing, lifecycle and Sideloadly | BLOCKED — pending a physical iPhone |
+| Production device packet capture, Instruments peak memory, constrained-disk and permission-revocation tests | NOT TESTED |
+| App-owned password storage, production shell execution and paid signing capabilities | NOT APPLICABLE |
+
+Web browsing intentionally reaches destinations the user opens. The system owns routing during
+background transfers. On-device local-network prompts, redirected transfers and storage pressure
+during suspension need device observation. Query stripping does not detect secrets in arbitrary
+URL path segments or redact user-chosen titles. Already exported copies are outside the app's
+control. Photos/iCloud and Files providers may sync according to user settings. Media parsing
+also relies on the installed iOS version. No claim of a complete traffic capture or exhaustive
+native-transitive advisory scan is made.
+
+## Reproduction and hardware sign-off
+
+Use a fresh macOS checkout. Run `bash scripts/setup.sh`, then `xcodegen generate`.
+The iOS workflow records the exact simulator selection, fixture setup and environment. Run
+`xcodebuild test -project AnyDrop.xcodeproj -scheme AnyDrop -destination "id=$UDID" -resultBundlePath out/Tests.xcresult`
+while the controlled fixture server is running. For the device archive run
+`xcodebuild build -project AnyDrop.xcodeproj -scheme AnyDrop -configuration Release -destination generic/platform=iOS -derivedDataPath build CODE_SIGNING_ALLOWED=NO`,
+then `bash scripts/package-ipa.sh build/Build/Products/Release-iphoneos/AnyDrop.app out/AnyDrop-unsigned.ipa`
+and `python3 scripts/audit-ipa.py out/AnyDrop-unsigned.ipa`.
+
+On a physical iPhone, sign and install this IPA with a free Apple ID in Sideloadly. Launch after
+trusting the development profile. Download an authorized MP4 with an SRT or VTT, test playback,
+rotate the device, save to Photos and export the sidecar to Files. Repeat transfer with screen lock,
+backgrounding, relaunch, network loss and low space. Record model, iOS version, peak memory and
+pass/fail per operation. Physical-device sign-off is pending.
+
+Release decision pending post-change evidence.

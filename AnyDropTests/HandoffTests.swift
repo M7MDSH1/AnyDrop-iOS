@@ -11,6 +11,32 @@ final class HandoffTests: XCTestCase {
         XCTAssertEqual(Handoff.link(from: url), link)
     }
 
+    func testExternalRouteRequiresOneWebAddress() throws {
+        for text in ["anydrop://other?url=https://example.org", "anydrop://add?url=word",
+                     "anydrop://add?url=https://example.org&url=https://example.net"] {
+            XCTAssertNil(Handoff.link(from: try XCTUnwrap(URL(string: text))))
+        }
+        XCTAssertNil(WebLink.parse("mailto:reader@example.org"))
+    }
+
+    func testDownloadMetadataAndNames() {
+        XCTAssertEqual(FileTags.publicPage("https://example.org/watch?v=abc&preview=yes#start"),
+                       "https://example.org/watch?v=abc")
+        XCTAssertEqual(Downloader.fileName(from: "a\\b"), "a-b")
+        XCTAssertLessThanOrEqual(Downloader.fileName(from: String(repeating: "🎬", count: 90)).utf8.count, 220)
+    }
+
+    func testEngineOutputMustBeARegularChild() throws {
+        let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let media = folder.appendingPathComponent("clip.mp4")
+        try Data([1]).write(to: media)
+        XCTAssertEqual(try Downloader.outputFile(media.path, in: folder), media)
+        XCTAssertThrowsError(try Downloader.outputFile(media.path, in: folder.appendingPathComponent("other")))
+        XCTAssertThrowsError(try Downloader.outputFile(folder.path, in: folder))
+    }
+
     func testOtherLinksAreIgnored() throws {
         XCTAssertNil(Handoff.link(from: try XCTUnwrap(URL(string: "https://example.com/?url=x"))))
     }

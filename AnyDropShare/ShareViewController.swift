@@ -14,14 +14,16 @@ final class ShareViewController: UIViewController {
         let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
         let providers = items.flatMap { $0.attachments ?? [] }
         for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            if let url = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL, !url.isFileURL {
+            if let url = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL, WebLink.parse(url.absoluteString) != nil {
                 return url.absoluteString
             }
         }
         let finder = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
         for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
             if let text = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String,
-               let url = finder?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))?.url {
+               text.utf8.count <= 65536,
+               let url = finder?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))?.url,
+               WebLink.parse(url.absoluteString) != nil {
                 return url.absoluteString
             }
         }
@@ -32,7 +34,8 @@ final class ShareViewController: UIViewController {
     // completeRequest, which would need await.
     private func show(_ link: String?) {
         guard let link else { return finish() }
-        UIPasteboard.general.string = link
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: link]],
+                                      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
         let alert = UIAlertController(
             title: String(localized: "Link copied"),
             message: String(localized: "Open AnyDrop and tap Paste to download it."),

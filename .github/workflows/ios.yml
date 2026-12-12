@@ -20,12 +20,14 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Tools
         run: |
           xcodebuild -version
-          brew install xcodegen
+          brew install xcodegen python
 
       - name: Python for iOS and packages
         run: bash scripts/setup.sh
@@ -56,6 +58,24 @@ jobs:
             sleep 1
           done
           curl -sf http://ads.anydrop.test:8765/page.html > /dev/null && echo "The test names reach the server"
+
+      - name: Prepare controlled transfer checks
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:8765
+          PYTHONPATH=app_packages.iphonesimulator "$(brew --prefix python)/bin/python3" scripts/check-background-extraction.py "$base" --url-only > "$RUNNER_TEMP/extracted-url"
+          echo "TEST_RUNNER_EXTRACTED_MP4_URL=$(cat "$RUNNER_TEMP/extracted-url")" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import pathlib, struct
+          small = pathlib.Path('Fixtures/progressive.mp4').read_bytes()
+          with open('Fixtures/large.mp4', 'wb') as out:
+              out.write(small)
+              out.write(struct.pack('>I4s', 256 * 1024**2, b'free'))
+              out.seek(256 * 1024**2 - 9, 1)
+              out.write(bytes(1))
+          PY
+          echo "TEST_RUNNER_LARGE_FIXTURE_URL=$base/large.mp4" >> "$GITHUB_ENV"
+          echo "TEST_RUNNER_LARGE_FIXTURE_SHA256=$(shasum -a 256 Fixtures/large.mp4 | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Let AnyDrop add to Photos
         run: xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos-add com.anydrop.app || true
@@ -99,11 +119,14 @@ jobs:
       - name: Check and pack the .ipa
         run: bash scripts/package-ipa.sh build/Build/Products/Release-iphoneos/AnyDrop.app out/AnyDrop-unsigned.ipa
 
+      - name: Inspect the packaged application
+        run: python3 scripts/audit-ipa.py out/AnyDrop-unsigned.ipa
+
       - name: Screenshots from the tests
         if: always()
         run: xcrun xcresulttool export attachments --path out/Tests.xcresult --output-path out/screenshots || true
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: simulator-tests
@@ -116,7 +139,7 @@ jobs:
             server.log
           retention-days: 14
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: AnyDrop-unsigned-ipa
           path: out/AnyDrop-unsigned.ipa

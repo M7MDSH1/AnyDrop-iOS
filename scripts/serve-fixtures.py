@@ -19,6 +19,7 @@ LOGIN_COOKIE = 'anydrop_login=yes'
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     slow = False
+    remaining = None
 
     def translate_path(self, path):
         self.slow = path.startswith('/slow/')
@@ -43,23 +44,36 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = self.translate_path(self.path)
         if not wanted.startswith('bytes=') or not os.path.isfile(path):
             return super().send_head()
-        with open(path, 'rb') as file:
-            data = file.read()
+        size = os.path.getsize(path)
         first, _, last = wanted.removeprefix('bytes=').partition('-')
         start = int(first or 0)
-        end = min(int(last), len(data) - 1) if last else len(data) - 1
-        if start >= len(data):
+        end = min(int(last), size - 1) if last else size - 1
+        if start >= size:
             self.send_error(416)
             return None
         self.send_response(206)
         self.send_header('Content-Type', self.guess_type(path))
-        self.send_header('Content-Range', f'bytes {start}-{end}/{len(data)}')
+        self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
         self.send_header('Content-Length', str(end - start + 1))
         self.send_header('Accept-Ranges', 'bytes')
         self.end_headers()
-        return io.BytesIO(data[start:end + 1])
+        source = open(path, 'rb')
+        source.seek(start)
+        self.remaining = end - start + 1
+        return source
 
     def copyfile(self, source, outputfile):
+        if self.remaining is not None:
+            while self.remaining:
+                chunk = source.read(min(4096 if self.slow else 65536, self.remaining))
+                if not chunk:
+                    break
+                outputfile.write(chunk)
+                self.remaining -= len(chunk)
+                if self.slow:
+                    time.sleep(0.5)
+            self.remaining = None
+            return
         if not self.slow:
             return super().copyfile(source, outputfile)
         while chunk := source.read(4 * 1024):

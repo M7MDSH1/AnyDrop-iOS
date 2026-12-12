@@ -54,7 +54,7 @@ targets:
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(BUILT_PRODUCTS_DIR)/Python.framework/Headers"]
         CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER: NO
     postCompileScripts:
-      # From python.org's "Using Python on iOS" guide (3.15.2): puts the standard library and
+      # From python.org's "Using Python on iOS" guide (3.15): puts the standard library and
       # the packages from scripts/setup.sh into the app. PythonRuntime.m adds app_packages to the path.
       - name: Process Python libraries
         basedOnDependencyAnalysis: false
@@ -76,6 +76,7 @@ targets:
     platform: iOS
     sources:
       - path: AnyDropShare
+      - path: AnyDrop/WebLink.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.anydrop.app.share
