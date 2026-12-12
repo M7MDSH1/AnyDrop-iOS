@@ -14,6 +14,14 @@ from anydrop_network import decode_response, web_url
 
 
 class EnginePolicyTests(unittest.TestCase):
+    def test_remaining_extractors_load(self):
+        from yt_dlp.extractor import gen_extractor_classes
+        registered = {ie.ie_key(): ie for ie in gen_extractor_classes()}
+        self.assertTrue({'Generic', 'Youtube', 'YoutubeSearch'}.issubset(registered))
+        self.assertFalse({'Vimeo', 'Dailymotion', 'GoogleDrive'} & registered.keys())
+        for ie in registered.values():
+            self.assertIsInstance(ie.real_class, type)
+
     def test_media_xml(self):
         self.assertEqual(etree.fromstring('<MPD><Period/></MPD>').find('Period').tag, 'Period')
         with self.assertRaises(etree.ParseError):

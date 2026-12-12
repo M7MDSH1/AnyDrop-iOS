@@ -109,6 +109,7 @@ enum Downloader {
         }
         let ok: Bool
         let error: String?
+        let code: String?
         let cancelled: Bool?
         let title: String?
         let thumbnail: String?
@@ -126,7 +127,16 @@ enum Downloader {
     private static func decode(_ data: Data) throws -> Reply {
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         guard reply.ok else {
-            throw DownloadError(message: reply.error ?? "Failed", log: reply.log ?? [], cancelled: reply.cancelled ?? false)
+            let message: String
+            switch reply.code {
+            case "media":
+                message = String(localized: "Check the link, connection and site sign-in. If the publisher offers a download link, paste it here.")
+            case "storage":
+                message = String(localized: "This download exceeds the available storage or the 8 GiB limit.")
+            case "cancelled": message = String(localized: "Download cancelled.")
+            default: message = reply.error ?? "Failed"
+            }
+            throw DownloadError(message: message, log: reply.log ?? [], cancelled: reply.cancelled ?? false)
         }
         return reply
     }

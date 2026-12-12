@@ -18,6 +18,7 @@ configure_media_xml()
 
 from yt_dlp.globals import plugin_dirs
 from anydrop_network import WebDownloads, web_url
+from publisher_media import PublisherPageIE
 
 plugin_dirs.value = []
 MAX_DOWNLOAD = 8 * 1024**3
@@ -69,6 +70,7 @@ def _options(log, args, **more):
 def _session(options, args):
     url = args.get('url') or 'https://www.youtube.com'
     ydl = WebDownloads(options, url)
+    ydl.add_info_extractor(PublisherPageIE(ydl))
     jar = ydl.cookiejar
     jar.set_policy(DefaultCookiePolicy(strict_ns_domain=DefaultCookiePolicy.DomainStrictNonDomain))
     for fields in args.get('cookies', []):
@@ -117,7 +119,8 @@ def _failure(error, cancelled=False):
         message = 'Download exceeds available storage or the 8 GiB limit.'
     else:
         message = 'Could not retrieve this media. Check the link, network connection and site sign-in.'
-    return json.dumps({'ok': False, 'error': message, 'cancelled': cancelled})
+    code = 'cancelled' if cancelled else 'storage' if isinstance(error, StorageLimit) else 'media'
+    return json.dumps({'ok': False, 'code': code, 'error': message, 'cancelled': cancelled})
 
 
 class StorageLimit(Exception):

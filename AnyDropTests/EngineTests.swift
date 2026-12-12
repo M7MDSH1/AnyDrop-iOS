@@ -48,6 +48,18 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(file.lastPathComponent, "\(found.title).mp4")
     }
 
+    /// A publisher-provided download link must deliver the original MP4 bytes.
+    func testPublisherDownloadLinkMatchesOriginal() async throws {
+        let found = try await Downloader.lookup("\(base)/publisher.html")
+        let choice = try XCTUnwrap(found.choices.first)
+        let folder = try temporaryFolder()
+        let file = try await Downloader.download(found.link, choice, title: "publisher", into: folder)
+        let bytes = try Data(contentsOf: file)
+        let originalURL = try XCTUnwrap(URL(string: "\(base)/progressive.mp4"))
+        let (original, _) = try await URLSession.shared.data(from: originalURL)
+        XCTAssertEqual(bytes, original)
+    }
+
     /// HLS as MPEG-TS can't become an iPhone video without ffmpeg: a clear message, and no broken file.
     func testMpegTsIsRefused() async throws {
         let found = try await Downloader.lookup("\(base)/hls/index.m3u8")

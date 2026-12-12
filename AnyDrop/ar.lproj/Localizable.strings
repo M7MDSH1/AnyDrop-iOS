@@ -283,3 +283,7 @@
 "AnyDrop %@ is ready. You have %@." = "الإصدار %1$@ من AnyDrop جاهز. لديك الإصدار %2$@.";
 "Later" = "لاحقًا";
 "Skip" = "تخطي";
+
+"Check the link, connection and site sign-in. If the publisher offers a download link, paste it here." = "تأكد من الرابط والاتصال وتسجيل الدخول إلى الموقع. إذا وفّر الناشر رابط تنزيل، الصقه هنا.";
+"This download exceeds the available storage or the 8 GiB limit." = "يتجاوز حجم التنزيل المساحة المتاحة أو الحد الأقصى البالغ ٨ غيبيبايت.";
+"Download cancelled." = "أُلغي التنزيل.";

@@ -15,6 +15,10 @@ settings:
     # The app and its share extension must have the same version.
     MARKETING_VERSION: "0.5.0"
     CURRENT_PROJECT_VERSION: "5"
+  configs:
+    Release:
+      OTHER_SWIFT_FLAGS: '$(inherited) -file-prefix-map "$(SRCROOT)=." -debug-prefix-map "$(SRCROOT)=."'
+      OTHER_CFLAGS: '$(inherited) -ffile-prefix-map="$(SRCROOT)=."'
 targets:
   AnyDrop:
     type: application
@@ -49,10 +53,12 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_OBJC_BRIDGING_HEADER: AnyDrop/Engine/AnyDrop-Bridging-Header.h
-        ENABLE_TESTABILITY: YES
         FRAMEWORK_SEARCH_PATHS: ["$(inherited)", "$(PROJECT_DIR)"]
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(BUILT_PRODUCTS_DIR)/Python.framework/Headers"]
         CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER: NO
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
     postCompileScripts:
       # From python.org's "Using Python on iOS" guide (3.15): puts the standard library and
       # the packages from scripts/setup.sh into the app. PythonRuntime.m adds app_packages to the path.

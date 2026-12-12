@@ -18,12 +18,21 @@ controls in [OWASP MASVS](https://mas.owasp.org/MASVS/) and [MASTG](https://mas.
 | Medium | Baseline packaged Python 3.15.2 with OpenSSL 3.5.9 in its TLS module. The OpenSSL 3.5 advisory list includes fixes in 3.5.10. | Adopt the PSF 3.15.3 binary, independently match its published digest, and inspect the device TLS module for 3.5.10. |
 | Low | External links accepted more than the documented route, and the share pasteboard could synchronize across devices. | Validate the route and web destination, restrict release pages to the repository, set local-only expiring share clipboard items. |
 | Low | Large transfers, subtitle parsing and temporary artifacts had limited app-level bounds. The baseline IPA shipped compiled Python test extensions. | Apply an 8 GiB per-download limit, reserve free space in the foreground engine, cap subtitle reads at 4 MiB, exclude the test extensions, and inspect packaged IPAs in CI. |
+| High (release decision) | An expanded baseline IPA scan found fixed provider credential material inside the pinned upstream wheel. Some values participate in authentication or signing. No account ownership, current validity or privileges were verified. | Remove extractor self-test data and packaged test directories. The device and simulator packaging steps now omit the 50 flagged runtime modules and 23 dependent modules. The filtered wheel loaded all 1,573 remaining extractor classes and passed a redacted Gitleaks scan. The workflow repeats scanning on the expanded IPA. |
 | High (upstream availability) | OSV identified five advisories on the exact Expat 2.11.0 revision, including three High ratings involving declarations or internal entities. | The pinned yt-dlp input paths use ElementTree. Its restricted parser rejects document types before the internal subset and bounds XML size. CPython seeds Expat from its interpreter hash secret. The vendor library still carries the version-level alerts. |
 | Medium | The PSF distribution includes an optional XZ 5.6.4 codec with upstream security advisories. | Removed this unused native extension from both builds and added an IPA check for its absence. |
 | Informational | Explicitly saved media, titles and page paths are personal data. An OS background session can follow HTTPS redirects while the app is suspended. | See residual risks and device checks below. |
 
-No confirmed Critical finding. No evidence of an active exposed credential. No history rewriting,
+No confirmed Critical finding. No AnyDrop-owned or developer credential was identified. The prior binary contained provider material of unverified validity. Provider owners control any rotation decision. The new build excludes the flagged implementations. No history rewriting,
 credential rotation, new paid capability, analytics SDK, third-party signing service or signing secret.
+
+## Site compatibility and credential-free alternatives
+
+Some site-specific page links, including Vimeo, Dailymotion and Google Drive sharing pages, lose their dedicated extractor. Supported pages with ordinary HTML media and direct media links remain available. The app also recognizes a publisher's explicit HTML download link and uses the usual transport checks to fetch the media. If a page offers several files, select the desired item. A publisher can require sign-in, disable downloads or expire a direct link. A player or sharing URL alone does not guarantee access to a downloadable file.
+
+- For Vimeo, use the download offered by the creator and its file link. [Vimeo Help](https://help.vimeo.com/hc/en-us/articles/12426502581265-How-to-download-a-video-on-Vimeo)
+- For a downloadable Drive file, use a download URL the owner made available to the signed-in user. [Google Drive downloads](https://developers.google.com/workspace/drive/api/guides/manage-downloads)
+- For Dailymotion content that the publisher controls, use an authorized, time-limited media URL if the publisher provides one. The app does not request a publisher API token. [Dailymotion stream URLs](https://developers.dailymotion.com/reference/generate-time-limited-stream-url)
 
 ## Privacy and trust boundaries
 
@@ -55,6 +64,7 @@ credential rotation, new paid capability, analytics SDK, third-party signing ser
 | Baseline simulator build and execution | PASS | 39 unit/integration cases passed, 2 optional fixtures skipped, 18 UI cases passed on the exact baseline. [Actions run](https://github.com/M7MDSH1/AnyDrop-iOS/actions/runs/48597932467) |
 | Baseline unsigned device build | PASS | Same run. API archive digest verified before extraction. Inspected 5,892 IPA entries, SHA-256 `85cc127a1634ece502f450bbe6856b793133ef55f736e940305afc5886d0ee24`. Confirmed app, share extension, Python, add-only Photos and web-only ATS exception. Compiled CPython test modules found. |
 | Secret scanning | PASS | Gitleaks 8.30.1 with 100% redaction. Both directory scan and git scan with all reachable refs returned zero findings. Git scan reported 34 commits with patches. No signing file or developer home path found in the checked source. Fixture login cookie is synthetic. |
+| Baseline expanded IPA secret scan | FAIL | Gitleaks scanned 22.02 MB of eligible content. All 95 indicators originated in the upstream extractor package. They include 21 source fixture hits and 2 compiled duplicates. Remaining implementation hits include client identifiers and credential-like constants. No live authentication attempts were made. |
 | Runtime distributions | PASS | pip-audit 2.10.1 checked yt-dlp 2026.12.6 and certifi 2026.11.20. No known advisories for these two exact distributions. The IPA contains only those two wheel distributions. |
 | Local engine regression | PASS | On the host, the packaged wheel versions retrieved page, DASH, subtitle and authenticated fixture metadata. Authenticated download matched all 122,596 fixture bytes. |
 
@@ -86,6 +96,8 @@ engine code requested the remaining range, and the completed file matched SHA-25
 `1a0f77e0be1a20ee0fa6155a009f96291a24f1b5e6789e78d04d888dcc697d6a`.
 
 ## Validation scope and remaining risks
+
+The release configuration remaps checkout paths in app code and limits testability to Debug. Third-party source examples and toolchain build paths can still occur in vendor resources.
 
 The revised CI runs the existing XCTest and UI suites and sends both previously optional transfer
 fixtures to XCTest. The large fixture is a valid repository MP4 with a 256 MiB padding box. The

@@ -29,7 +29,7 @@ def main(path):
             name = PurePosixPath(member.filename)
             require('..' not in name.parts and not name.is_absolute() and name.parts[0] == 'Payload',
                     'unexpected archive path')
-            require(not any(part in ('.git', 'Fixtures', 'AnyDropTests', 'AnyDropUITests') or
+            require(not any(part in ('.git', 'Fixtures', 'AnyDropTests', 'AnyDropUITests', 'idle_test', 'tests') or
                             part.lower().endswith(tuple(FORBIDDEN)) or part == '.env' or part.startswith('.env.')
                             or part in ('id_rsa', 'id_ed25519') for part in name.parts), 'development or signing material')
             if not member.is_dir():
