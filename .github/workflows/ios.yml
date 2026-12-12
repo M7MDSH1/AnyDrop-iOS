@@ -33,6 +33,7 @@ jobs:
         run: bash scripts/setup.sh
 
       - name: Xcode project
+        id: project
         run: xcodegen generate
 
       - name: Start a simulator
@@ -60,6 +61,8 @@ jobs:
           curl -sf http://ads.anydrop.test:8765/page.html > /dev/null && echo "The test names reach the server"
 
       - name: Prepare controlled transfer checks
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set -euo pipefail
           base=http://127.0.0.1:8765
@@ -139,19 +142,28 @@ jobs:
           xcrun simctl io "$UDID" screenshot out/light-deck.png
 
       - name: Build for iPhone, unsigned
+        id: device_build
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
         run: |
           set -o pipefail
+          mkdir -p out
           xcodebuild build -project AnyDrop.xcodeproj -scheme AnyDrop -configuration Release \
             -destination generic/platform=iOS -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee out/ipa-build.log
 
       - name: Check and pack the .ipa
+        id: pack
+        if: ${{ !cancelled() && steps.device_build.outcome == 'success' }}
         run: bash scripts/package-ipa.sh build/Build/Products/Release-iphoneos/AnyDrop.app out/AnyDrop-unsigned.ipa
 
       - name: Inspect the packaged application
+        id: inspect
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         run: python3 scripts/audit-ipa.py out/AnyDrop-unsigned.ipa
 
       - name: Scan the expanded IPA for exposed credentials
+        id: ipa_scan
+        if: ${{ !cancelled() && steps.inspect.outcome == 'success' }}
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/gitleaks.tar.gz"
@@ -185,6 +197,7 @@ jobs:
           retention-days: 14
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && steps.ipa_scan.outcome == 'success' }}
         with:
           name: AnyDrop-unsigned-ipa
           path: out/AnyDrop-unsigned.ipa

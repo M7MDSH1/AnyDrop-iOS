@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import AnyDrop
 
@@ -24,6 +25,26 @@ final class HandoffTests: XCTestCase {
                        "https://example.org/watch?v=abc")
         XCTAssertEqual(Downloader.fileName(from: "a\\b"), "a-b")
         XCTAssertLessThanOrEqual(Downloader.fileName(from: String(repeating: "🎬", count: 90)).utf8.count, 220)
+    }
+
+    func testLegacyPrivateTagsAreMigratedOnce() throws {
+        let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let contents = Data([1, 2, 3])
+        try contents.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let legacy = "local note"
+        let bytes = Array(legacy.utf8)
+        for key in [FileTags.source, FileTags.page] {
+            let result = file.withUnsafeFileSystemRepresentation {
+                setxattr($0, "com.anydrop." + key, bytes, bytes.count, 0, 0)
+            }
+            XCTAssertEqual(result, 0)
+        }
+        FileTags.protectLinks(on: file)
+        FileTags.protectLinks(on: file)
+        XCTAssertEqual(FileTags.get(FileTags.source, of: file), FileTags.fingerprint(legacy))
+        XCTAssertNil(FileTags.get(FileTags.page, of: file))
+        XCTAssertEqual(try Data(contentsOf: file), contents)
     }
 
     func testEngineOutputMustBeARegularChild() throws {

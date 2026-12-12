@@ -34,6 +34,16 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         self.configuration = configuration
         self.resumeFolder = resumeFolder
         super.init()
+        if FileManager.default.fileExists(atPath: resumeFolder.path) {
+            try? excludeResumeFolderFromBackup()
+        }
+    }
+
+    private func excludeResumeFolderFromBackup() throws {
+        var folder = resumeFolder
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
     }
 
     static func directURL(_ link: String) -> URL? {
@@ -67,6 +77,7 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         guard let data, let url = resumeFile(for: id) else { return }
         do {
             try FileManager.default.createDirectory(at: resumeFolder, withIntermediateDirectories: true)
+            try excludeResumeFolderFromBackup()
             #if os(iOS)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             #else

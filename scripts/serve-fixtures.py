@@ -24,9 +24,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path):
         self.slow = path.startswith('/slow/')
         path = path.removeprefix('/slow') if self.slow else path
+        if path.split('?', 1)[0] == '/publisher/clip':
+            path = '/progressive.mp4'
         if path.startswith('/photos-test/') and path.split('?', 1)[0].endswith('.mp4'):
             path = '/progressive.mp4'
         return super().translate_path(path.removeprefix('/private') if path.startswith('/private/') else path)
+
+    def guess_type(self, path):
+        if self.path.split('?', 1)[0] == '/publisher/clip':
+            return 'application/octet-stream'
+        return super().guess_type(path)
+
+    def end_headers(self):
+        if self.path.split('?', 1)[0] == '/publisher/clip':
+            self.send_header('Content-Disposition', 'attachment; filename="clip.mp4"')
+        super().end_headers()
 
     def send_head(self):
         if self.path.split('?')[0] == '/login':

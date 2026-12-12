@@ -33,11 +33,11 @@ enum FileTags {
 
     /// Upgrade older download tags in place when the user's library is opened.
     static func protectLinks(on file: URL) {
-        if let link = get(source, of: file), WebLink.parse(link) != nil {
+        if let link = get(page, of: file), publicPage(link) != link { set(page, link, on: file) }
+        if let link = get(source, of: file), link.wholeMatch(of: #/sha256-[0-9a-f]{64}/#) == nil {
             if get(page, of: file) == nil { set(page, link, on: file) }
             set(source, link, on: file)
         }
-        if let link = get(page, of: file), let safe = publicPage(link), safe != link { set(page, safe, on: file) }
     }
 
     static func completedVideo(_ temporary: URL, id: String, destination: DownloadDestination) {
@@ -51,7 +51,10 @@ enum FileTags {
         switch name {
         case source: stored = fingerprint(value)
         case page:
-            guard let safe = publicPage(value) else { return }
+            guard let safe = publicPage(value) else {
+                _ = file.withUnsafeFileSystemRepresentation { removexattr($0, "com.anydrop." + name, 0) }
+                return
+            }
             stored = safe
         default: stored = value
         }

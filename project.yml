@@ -77,6 +77,8 @@ targets:
           # complete. Sideloading tools sign everything again with the user's own Apple ID.
           export EXPANDED_CODE_SIGN_IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
           install_python Python.xcframework app app_packages
+          # Host-generated app bytecode can contain checkout paths and target a different interpreter.
+          find "$CODESIGNING_FOLDER_PATH/app" "$CODESIGNING_FOLDER_PATH/app_packages" -name '*.pyc' -type f -delete
   AnyDropShare:
     type: app-extension
     platform: iOS

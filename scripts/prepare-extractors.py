@@ -5,14 +5,7 @@ from pathlib import Path
 import sys
 
 # Runtime modules flagged in the verified 2026.12.6 wheel after removing upstream test payloads.
-EXCLUDED = set('''
-adultswim aenetworks americastestkitchen ard arte asobichannel bibeltv bitchute ciscolive cybrary
-dailymotion dangalplay espn fox go googledrive imggaming iqiyi loco mzaalo nationalgeographic nbc
-nfl npr ntvcojp nytimes polskieradio radiocanada redbee redbulltv rtp scrippsnetworks shahid
-skynewsau stacommu tbs toutv trunews tver tvw vice viddler videa vimeo vrt weverse wrestleuniverse
-wykop yle_areena zingmp3
-'''.split())
-
+EXCLUDED = set(Path(__file__).with_name('excluded-extractors.txt').read_text().split())
 
 TEST_DATA = {'_TEST', '_TESTS', '_WEBPAGE_TESTS'}
 

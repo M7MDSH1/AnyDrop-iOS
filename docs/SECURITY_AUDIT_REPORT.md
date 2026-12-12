@@ -3,7 +3,8 @@
 Audit started on 12 December 2026 (Riyadh). Baseline: v0.5.0 at
 `2808e7fa2786c3e6a1dc8adb07d9723c80a4f0d2`. Scope includes both iOS targets, Swift/ObjC/Python
 and JavaScript integrations, fixture server, plists, build inputs, release workflow, reachable Git
-history and the packaged application. Review used the storage, network, platform, code and privacy
+history and the packaged application. [Pull request #3](https://github.com/M7MDSH1/AnyDrop-iOS/pull/3).
+Review used the storage, network, platform, code and privacy
 controls in [OWASP MASVS](https://mas.owasp.org/MASVS/) and [MASTG](https://mas.owasp.org/MASTG/).
 
 ## Findings and remediation
@@ -11,24 +12,27 @@ controls in [OWASP MASVS](https://mas.owasp.org/MASVS/) and [MASTG](https://mas.
 | Severity | Finding and impact | Treatment |
 |---|---|---|
 | High | The bridge temporarily serialized the complete WebKit cookie store into a plaintext file. Interruption could leave reusable sessions in app storage. | Pass matching cookies in memory. Preserve domain, path, expiry and Secure attributes. Retire legacy UUID-named jars on startup. No evidence of past disclosure was found. |
-| Medium | User URLs and exception traces could expose private query parameters in diagnostics or exported file metadata. Queue and browser preferences held complete addresses. | Suppress raw extractor diagnostics, fingerprint duplicate sources, remove non-playback query parameters and fragments from page tags, migrate URL-bearing state to backup-excluded protected storage. |
+| Medium | User URLs and exception traces could expose private query parameters in diagnostics or exported file metadata. Queue and browser preferences held complete addresses. | Suppress raw extractor diagnostics, fingerprint duplicate sources, remove non-playback query parameters and fragments from page tags, migrate URL-bearing state to backup-excluded protected storage, exclude native resume data from backups, and remove unusable legacy page tags. |
 | Medium | The bridge trusted extractor output paths and externally supplied subtitle file tags. | Check direct regular children, reject symbolic links and unsupported output types, validate subtitle identifiers, limit sidecar reads, bound names by UTF-8 bytes. |
 | Medium | Indirect network destinations and redirects had no application-level limits in the Python engine. | Limit transport to HTTP(S), check resolved connection candidates, constrain local access to the explicitly selected local origin, retain normal TLS checks. |
 | Medium | Runtime downloads lacked enforced digests and workflow actions used moving tags. | Pin both action SHAs, disable persisted checkout credentials, verify the upstream iOS framework and both wheels before use. |
 | Medium | Baseline packaged Python 3.15.2 with OpenSSL 3.5.9 in its TLS module. The OpenSSL 3.5 advisory list includes fixes in 3.5.10. | Adopt the PSF 3.15.3 binary, independently match its published digest, and inspect the device TLS module for 3.5.10. |
 | Low | External links accepted more than the documented route, and the share pasteboard could synchronize across devices. | Validate the route and web destination, restrict release pages to the repository, set local-only expiring share clipboard items. |
 | Low | Large transfers, subtitle parsing and temporary artifacts had limited app-level bounds. The baseline IPA shipped compiled Python test extensions. | Apply an 8 GiB per-download limit, reserve free space in the foreground engine, cap subtitle reads at 4 MiB, exclude the test extensions, and inspect packaged IPAs in CI. |
-| High (release decision) | An expanded baseline IPA scan found fixed provider credential material inside the pinned upstream wheel. Some values participate in authentication or signing. No account ownership, current validity or privileges were verified. | Remove extractor self-test data and packaged test directories. The device and simulator packaging steps now omit the 50 flagged runtime modules and 23 dependent modules. The filtered wheel loaded all 1,573 remaining extractor classes and passed a redacted Gitleaks scan. The workflow repeats scanning on the expanded IPA. |
+| High (release decision) | An expanded baseline IPA scan found fixed provider credential material inside the pinned upstream wheel. Some values participate in authentication or signing. No account ownership, current validity or privileges were verified. | Remove 1,829 extractor self-test declarations, compiled tests and packaged test directories. The device and simulator packaging steps now omit the 50 flagged runtime modules and 23 dependent modules. The filtered wheel loaded all 1,573 remaining registered extractor classes, down from 1,753, and passed a redacted Gitleaks scan. The workflow repeats scanning on the expanded IPA. |
 | High (upstream availability) | OSV identified five advisories on the exact Expat 2.11.0 revision, including three High ratings involving declarations or internal entities. | The pinned yt-dlp input paths use ElementTree. Its restricted parser rejects document types before the internal subset and bounds XML size. CPython seeds Expat from its interpreter hash secret. The vendor library still carries the version-level alerts. |
 | Medium | The PSF distribution includes an optional XZ 5.6.4 codec with upstream security advisories. | Removed this unused native extension from both builds and added an IPA check for its absence. |
 | Informational | Explicitly saved media, titles and page paths are personal data. An OS background session can follow HTTPS redirects while the app is suspended. | See residual risks and device checks below. |
 
-No confirmed Critical finding. No AnyDrop-owned or developer credential was identified. The prior binary contained provider material of unverified validity. Provider owners control any rotation decision. The new build excludes the flagged implementations. No history rewriting,
-credential rotation, new paid capability, analytics SDK, third-party signing service or signing secret.
+The audit identified zero confirmed Critical findings and zero AnyDrop-owned or developer credentials.
+The prior binary contained provider material of unverified validity. Provider owners control any
+rotation decision. The candidate build excludes the flagged modules.
 
 ## Site compatibility and credential-free alternatives
 
-Some site-specific page links, including Vimeo, Dailymotion and Google Drive sharing pages, lose their dedicated extractor. Supported pages with ordinary HTML media and direct media links remain available. The app also recognizes a publisher's explicit HTML download link and uses the usual transport checks to fetch the media. If a page offers several files, select the desired item. A publisher can require sign-in, disable downloads or expire a direct link. A player or sharing URL alone does not guarantee access to a downloadable file.
+Host checks retrieved the original 122,596-byte MP4 from an explicit download link, a link with an opaque file ID with a media Content-Type, and an opaque URL served as a named attachment. A separate controlled page produced two selectable media entries.
+
+Some site-specific page links, including Vimeo, Dailymotion and Google Drive sharing pages, lose their dedicated extractor. Supported pages with ordinary HTML media and direct media links remain available. The app also recognizes a publisher's explicit HTML download link and uses the usual transport checks to fetch the media. If a page offers several files, select the desired item. A publisher can require sign-in, disable downloads or expire a direct link. For player or sharing URLs, availability depends on the publisher exposing a downloadable file.
 
 - For Vimeo, use the download offered by the creator and its file link. [Vimeo Help](https://help.vimeo.com/hc/en-us/articles/12426502581265-How-to-download-a-video-on-Vimeo)
 - For a downloadable Drive file, use a download URL the owner made available to the signed-in user. [Google Drive downloads](https://developers.google.com/workspace/drive/api/guides/manage-downloads)
@@ -65,6 +69,7 @@ Some site-specific page links, including Vimeo, Dailymotion and Google Drive sha
 | Baseline unsigned device build | PASS | Same run. API archive digest verified before extraction. Inspected 5,892 IPA entries, SHA-256 `85cc127a1634ece502f450bbe6856b793133ef55f736e940305afc5886d0ee24`. Confirmed app, share extension, Python, add-only Photos and web-only ATS exception. Compiled CPython test modules found. |
 | Secret scanning | PASS | Gitleaks 8.30.1 with 100% redaction. Both directory scan and git scan with all reachable refs returned zero findings. Git scan reported 34 commits with patches. No signing file or developer home path found in the checked source. Fixture login cookie is synthetic. |
 | Baseline expanded IPA secret scan | FAIL | Gitleaks scanned 22.02 MB of eligible content. All 95 indicators originated in the upstream extractor package. They include 21 source fixture hits and 2 compiled duplicates. Remaining implementation hits include client identifiers and credential-like constants. No live authentication attempts were made. |
+| Published v0.5.0 IPA secret scan | FAIL | Downloaded and verified the release asset's SHA-256 `3dd347107a9ab41c480ef3add9b8f95dfc3e911fdb345a88cc9d0aa7128fc024`. The same 95 rule and file locations were present. They all belong to the upstream extractor package. [Published release](https://github.com/M7MDSH1/AnyDrop-iOS/releases/tag/v0.5.0) |
 | Runtime distributions | PASS | pip-audit 2.10.1 checked yt-dlp 2026.12.6 and certifi 2026.11.20. No known advisories for these two exact distributions. The IPA contains only those two wheel distributions. |
 | Local engine regression | PASS | On the host, the packaged wheel versions retrieved page, DASH, subtitle and authenticated fixture metadata. Authenticated download matched all 122,596 fixture bytes. |
 
@@ -97,7 +102,8 @@ engine code requested the remaining range, and the completed file matched SHA-25
 
 ## Validation scope and remaining risks
 
-The release configuration remaps checkout paths in app code and limits testability to Debug. Third-party source examples and toolchain build paths can still occur in vendor resources.
+The release configuration remaps checkout paths in app code and limits testability to Debug.
+The app and package resources contain source without host-generated Python bytecode. Third-party source examples and toolchain build paths can still occur in vendor resources.
 
 The revised CI runs the existing XCTest and UI suites and sends both previously optional transfer
 fixtures to XCTest. The large fixture is a valid repository MP4 with a 256 MiB padding box. The
@@ -118,6 +124,40 @@ control. Photos/iCloud and Files providers may sync according to user settings. 
 also relies on the installed iOS version. No claim of a complete traffic capture or exhaustive
 native-transitive advisory scan is made.
 
+## Required regression matrix
+
+PASS describes the environment and checks in the evidence column. Hardware validation is listed separately.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| 1. Application launch and initialization | NOT TESTED | Awaiting the final simulator run. |
+| 2. URL validation | NOT TESTED | Awaiting the final simulator run. |
+| 3. Metadata extraction | NOT TESTED | Awaiting the final simulator run. |
+| 4. Video downloads | NOT TESTED | Awaiting the final simulator run. |
+| 5. Audio downloads | NOT TESTED | Awaiting the final simulator run. |
+| 6. Subtitle downloads | NOT TESTED | Awaiting the final simulator run. |
+| 7. Queue management | NOT TESTED | Awaiting the final simulator run. |
+| 8. Pause, resume, cancel and retry | NOT TESTED | Awaiting the final simulator run. |
+| 9. Video and audio playback | NOT TESTED | Awaiting the final simulator run. |
+| 10. Local media library | NOT TESTED | Awaiting the final simulator run. |
+| 11. Media and subtitle integrity | NOT TESTED | Awaiting the final simulator run. |
+| 12. Save to Photos | NOT TESTED | Awaiting the final simulator run. |
+| 13. Export to Files | NOT TESTED | Awaiting the final simulator run. |
+| 14. Portrait and landscape | NOT TESTED | Awaiting the final simulator run. |
+| 15. Full-screen playback | NOT TESTED | Awaiting the final simulator run. |
+| 16. Arabic RTL | NOT TESTED | Awaiting the final simulator run. |
+| 17. English LTR | NOT TESTED | Awaiting the final simulator run. |
+| 18. Light and dark modes | NOT TESTED | Awaiting the final simulator run. |
+| 19. Permission handling | NOT TESTED | Awaiting the final simulator run. |
+| 20. Network interruption | PASS | Host foreground engine resumed a real interrupted HTTP response at byte 4,194,304. Completed checksum verified. Device radio handoff remains pending. |
+| 21. Restart and recovery | NOT TESTED | Awaiting the final simulator run. |
+| 22. Large downloads | NOT TESTED | Awaiting the final simulator run. |
+| 23. Invalid or unsafe URLs | NOT TESTED | Awaiting the final simulator run. |
+| 24. Filename and path validation | NOT TESTED | Awaiting the final simulator run. |
+| 25. Storage and memory management | PASS | Host refused simulated 64 MiB free space before writing, then completed a 256 MiB transfer. Observed host working set rose from 61.4 to 71.4 MiB. iPhone pressure and Instruments profiling remain pending. |
+| 26. Background transfers | NOT TESTED | Awaiting the final simulator run. |
+| 27. Free Apple ID and Sideloadly installation | BLOCKED | Requires a physical iPhone and user signing identity. The arm64 unsigned IPA was inspected separately. |
+
 ## Reproduction and hardware sign-off
 
 Use a fresh macOS checkout. Run `bash scripts/setup.sh`, then `xcodegen generate`.
@@ -125,13 +165,14 @@ The iOS workflow records the exact simulator selection, fixture setup and enviro
 `xcodebuild test -project AnyDrop.xcodeproj -scheme AnyDrop -destination "id=$UDID" -resultBundlePath out/Tests.xcresult`
 while the controlled fixture server is running. For the device archive run
 `xcodebuild build -project AnyDrop.xcodeproj -scheme AnyDrop -configuration Release -destination generic/platform=iOS -derivedDataPath build CODE_SIGNING_ALLOWED=NO`,
-then `bash scripts/package-ipa.sh build/Build/Products/Release-iphoneos/AnyDrop.app out/AnyDrop-unsigned.ipa`
-and `python3 scripts/audit-ipa.py out/AnyDrop-unsigned.ipa`.
+then run `bash scripts/package-ipa.sh build/Build/Products/Release-iphoneos/AnyDrop.app out/AnyDrop-unsigned.ipa`.
+Finally, inspect the IPA with `python3 scripts/audit-ipa.py out/AnyDrop-unsigned.ipa` and scan the
+expanded payload with Gitleaks 8.30.1 at 100% redaction.
 
 On a physical iPhone, sign and install this IPA with a free Apple ID in Sideloadly. Launch after
 trusting the development profile. Download an authorized MP4 with an SRT or VTT, test playback,
 rotate the device, save to Photos and export the sidecar to Files. Repeat transfer with screen lock,
 backgrounding, relaunch, network loss and low space. Record model, iOS version, peak memory and
-pass/fail per operation. Physical-device sign-off is pending.
+pass/fail per operation. Physical-device sign-off is pending. No attached iPhone was identified by Windows.
 
 Release decision pending post-change evidence.
