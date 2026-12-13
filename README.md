@@ -2,7 +2,7 @@
 
 An early iPhone port of [AnyDrop](https://github.com/M7MDSH1/AnyDrop) (Android), for developers to try.
 
-**Status: v0.5.** Paste a link or type a name to search YouTube, share a link to AnyDrop from another app, or open the page in the built-in Browser. Pick a quality, or pick videos from a playlist or a post, and download them. Then play, edit or compress them, rename them, save them to Photos or Files, keep just their sound, or share them. Sounds play in the Audio tab like songs, with playlists. In English and Arabic, light and dark, upright or sideways, with the Android app's look.
+**Status: v0.6.** Paste a link or type a name to search YouTube, share a link to AnyDrop from another app, or open the page in the built-in Browser. Pick a quality, or pick videos from a playlist or a post, and download them. Then play, edit or compress them, rename them, save them to Photos or Files, keep just their sound, or share them. Sounds play in the Audio tab like songs, with playlists. In English and Arabic, light and dark, upright or sideways, with the Android app's look.
 
 ## Read this first
 
