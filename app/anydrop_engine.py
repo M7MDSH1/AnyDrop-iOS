@@ -73,12 +73,10 @@ def _session(options, args):
     ydl.add_info_extractor(PublisherPageIE(ydl))
     jar = ydl.cookiejar
     jar.set_policy(DefaultCookiePolicy(strict_ns_domain=DefaultCookiePolicy.DomainStrictNonDomain))
+    # Every Browser sign-in: the jar sends each only to its own site, and a youtu.be link needs youtube.com's.
     for fields in args.get('cookies', []):
         domain = fields['domain'].lower()
         dotted = domain.startswith('.')
-        host = web_url(url).hostname
-        if host != domain.lstrip('.') and not (dotted and host.endswith(domain)):
-            continue
         expires = fields.get('expires')
         jar.set_cookie(Cookie(0, fields['name'], fields['value'], None, False, domain, dotted, dotted,
                               fields['path'], True, fields['secure'], expires, expires is None, None, None,
@@ -113,12 +111,8 @@ def _entry(entry, item):
 
 
 def _failure(error, cancelled=False):
-    if cancelled:
-        message = 'Download cancelled.'
-    elif isinstance(error, StorageLimit):
-        message = 'Download exceeds available storage or the 8 GiB limit.'
-    else:
-        message = 'Could not retrieve this media. Check the link, network connection and site sign-in.'
+    """The reply for a failure: yt-dlp's own reason ("Private video", "Unsupported URL") tells the user why."""
+    message = str(error).removeprefix('ERROR: ') or type(error).__name__
     code = 'cancelled' if cancelled else 'storage' if isinstance(error, StorageLimit) else 'media'
     return json.dumps({'ok': False, 'code': code, 'error': message, 'cancelled': cancelled})
 

@@ -180,9 +180,10 @@ enum SignIns {
         Task { _ = await read(waiting: 60) }
     }
 
-    @MainActor static func cookies(for link: String) async -> [[String: Any]] {
-        guard let url = WebLink.parse(link) else { return [] }
-        return scoped(await read() ?? [], for: url)
+    /// All the Browser's cookies, for the engine's cookie jar, which sends each only to its own site: a
+    /// youtu.be link needs youtube.com's.
+    @MainActor static func cookies() async -> [[String: Any]] {
+        fields(await read() ?? [])
     }
 
     @MainActor static func hasKnownCookies(for url: URL) -> Bool {
@@ -197,8 +198,8 @@ enum SignIns {
         return host == domain || (cookie.domain.hasPrefix(".") && host.hasSuffix("." + domain))
     }
 
-    static func scoped(_ cookies: [HTTPCookie], for url: URL) -> [[String: Any]] {
-        cookies.filter { matches($0, url) }.map { cookie in
+    static func fields(_ cookies: [HTTPCookie]) -> [[String: Any]] {
+        cookies.map { cookie in
             var fields: [String: Any] = ["name": cookie.name, "value": cookie.value, "domain": cookie.domain,
                                           "path": cookie.path, "secure": cookie.isSecure, "httpOnly": cookie.isHTTPOnly]
             if let expiry = cookie.expiresDate { fields["expires"] = Int(expiry.timeIntervalSince1970) }

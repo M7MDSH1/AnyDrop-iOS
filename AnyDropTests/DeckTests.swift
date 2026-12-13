@@ -4,11 +4,11 @@ import XCTest
 final class DeckTests: XCTestCase {
     /// The Android app's rule (its PlaylistsTest): names search YouTube; links, addresses and host names are looked up.
     func testNamesSearchYouTube() {
-        for words in ["  big buck bunny ", "عمرو دياب", "Mr. Brightside", "despacito"] {
+        for words in ["  big buck bunny ", "عمرو دياب", "Mr. Brightside", "despacito", "Batman: The Dark Knight trailer"] {
             XCTAssertTrue(Store.isSearch(words), words)
         }
         for link in ["look at this https://youtu.be/x", "content://media/1", "www.example.org", "youtube.com/watch?v=x",
-                     "mailto:reader@example.org", "magnet:?xt=urn:btih:x", "v1.2", "   "] {
+                     "magnet:?xt=urn:btih:x", "v1.2", "   "] {
             XCTAssertFalse(Store.isSearch(link), link)
         }
     }

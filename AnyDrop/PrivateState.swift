@@ -10,25 +10,23 @@ enum PrivateState {
     }
 
     static func load<T: Codable>(_ type: T.Type, _ key: Key) -> T? {
+        let data: Data
         do {
-            let data: Data
-            do {
-                data = try Data(contentsOf: directory.appendingPathComponent(key.rawValue))
-            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-                guard let legacy = UserDefaults.standard.data(forKey: key.rawValue) else {
-                    unreadable.remove(key)
-                    return nil
-                }
-                data = legacy
-            }
-            let value = try JSONDecoder().decode(type, from: data)
+            data = try Data(contentsOf: directory.appendingPathComponent(key.rawValue))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             unreadable.remove(key)
-            if UserDefaults.standard.object(forKey: key.rawValue) != nil { try? store(data, key) }
-            return value
+            guard let legacy = UserDefaults.standard.data(forKey: key.rawValue) else { return nil }
+            data = legacy
         } catch {
+            // Locked before the first unlock: keep the file, and don't save over it until it reads.
             unreadable.insert(key)
             return nil
         }
+        unreadable.remove(key)
+        // State that no longer decodes counts as none, as before; the next save replaces it.
+        guard let value = try? JSONDecoder().decode(type, from: data) else { return nil }
+        if UserDefaults.standard.object(forKey: key.rawValue) != nil { try? store(data, key) }
+        return value
     }
 
     static func save(_ value: some Encodable, _ key: Key) {

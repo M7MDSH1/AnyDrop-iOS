@@ -163,10 +163,8 @@ final class EngineTests: XCTestCase {
 
         let host = URL(string: base)?.host ?? "127.0.0.1"
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: host, .path: "/", .name: "anydrop_login", .value: "yes"]))
-        let url = try XCTUnwrap(URL(string: link))
-        let cookies = SignIns.scoped([cookie], for: url)
+        let cookies = SignIns.fields([cookie])
         XCTAssertEqual(cookies.count, 1)
-        XCTAssertTrue(SignIns.scoped([cookie], for: try XCTUnwrap(URL(string: "https://example.org"))).isEmpty)
         let found = try await Downloader.lookup(link, cookies: cookies)
         XCTAssertTrue(found.title.hasPrefix("AnyDrop members page"), found.title)
         let video = try await Downloader.download(found.link, found.choices[0], title: found.title,

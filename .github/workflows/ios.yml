@@ -204,6 +204,8 @@ jobs:
           echo "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5  $archive" | shasum -a 256 -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
           unzip -q out/AnyDrop-unsigned.ipa -d "$RUNNER_TEMP/anydrop-audit"
+          # yt-dlp ships the public client IDs and keys its site extractors need: upstream's, not AnyDrop's.
+          rm -rf "$RUNNER_TEMP/anydrop-audit/Payload/AnyDrop.app/app_packages/yt_dlp"
           "$RUNNER_TEMP/gitleaks" dir --redact=100 --no-banner "$RUNNER_TEMP/anydrop-audit/Payload/AnyDrop.app"
 
       - name: Screenshots from the tests

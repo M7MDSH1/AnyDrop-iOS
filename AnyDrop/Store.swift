@@ -135,7 +135,7 @@ final class Store {
     /// "youtube.com/watch?v=…") is looked up.
     nonisolated static func isSearch(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !text.contains("://"), text.firstMatch(of: #/^[A-Za-z][A-Za-z0-9+.\-]*:/#) == nil else { return false }
+        guard !text.isEmpty, !text.contains("://"), !text.lowercased().hasPrefix("magnet:") else { return false }
         return text.wholeMatch(of: #/[\-\p{L}\p{N}]+(\.[\-\p{L}\p{N}]+)+(/\S*)?/#) == nil
     }
 
@@ -171,7 +171,7 @@ final class Store {
                                           thumbnail: nil, choices: [.best(upTo: 0)]))
                 } else {
                     // The Browser's sign-ins, for sites that only show a video to signed-in people.
-                    let cookies = await SignIns.cookies(for: link)
+                    let cookies = await SignIns.cookies()
                     result = .found(try await Downloader.lookup(link, cookies: cookies, playlist: playlist))
                 }
             } catch {
@@ -412,7 +412,7 @@ final class Store {
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
-        let cookies = await SignIns.cookies(for: job.link)
+        let cookies = await SignIns.cookies()
         do {
             _ = try await Downloader.download(job.link, job.choice, title: job.title, into: Self.folder, id: job.id,
                                               item: job.item, cookies: cookies, voice: job.voice,

@@ -7,6 +7,16 @@ history and the packaged application. The audited candidate is `2e409be60561081d
 Review used the storage, network, platform, code and privacy
 controls in [OWASP MASVS](https://mas.owasp.org/MASVS/) and [MASTG](https://mas.owasp.org/MASTG/).
 
+## Changes at merge
+
+Maintainer review kept the hardening below with these exceptions, so parts of this report describe the branch before review:
+
+- All upstream yt-dlp extractors ship again, including Vimeo, Dailymotion and Google Drive, with their self-tests. The values Gitleaks flagged are public client IDs and keys that yt-dlp publishes and needs. The IPA scan skips `app_packages/yt_dlp`.
+- All of the Browser's sign-ins reach the engine's cookie jar, which sends each one only to its own site, so a `youtu.be` link gets youtube.com's sign-in.
+- Failures show yt-dlp's own reason again, and bridge failures show their traceback.
+- Text that starts with a word and a colon ("Batman: …") is a search again.
+- Saved state that no longer decodes counts as empty, as before, instead of stopping the download queue.
+
 ## Findings and remediation
 
 | Severity | Finding and impact | Treatment |

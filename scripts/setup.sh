@@ -36,7 +36,6 @@ for platform in iphoneos iphonesimulator; do
   rm -rf "app_packages.$platform"
   "$venv/bin/pip" --isolated install --index-url https://pypi.org/simple --require-hashes --quiet --disable-pip-version-check --no-deps --no-compile --only-binary=:all: \
     --python-version 3.15 --target "app_packages.$platform" -r scripts/requirements-ios.txt
-  "$venv/bin/python" scripts/prepare-extractors.py "app_packages.$platform"
   rm -rf "app_packages.$platform/certifi/tests" "app_packages.$platform/bin" "app_packages.$platform/share"
 done
 rm -rf "$venv"

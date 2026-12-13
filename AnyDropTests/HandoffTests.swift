@@ -12,6 +12,19 @@ final class HandoffTests: XCTestCase {
         XCTAssertEqual(Handoff.link(from: url), link)
     }
 
+    /// Saved state that no longer decodes (an older or damaged file) is no state, and saving goes on.
+    @MainActor func testUndecodableStateCountsAsNone() throws {
+        let file = URL.applicationSupportDirectory.appendingPathComponent("PrivateState/browserSites")
+        let kept = try? Data(contentsOf: file)
+        defer {
+            if let kept { try? kept.write(to: file) } else { try? FileManager.default.removeItem(at: file) }
+        }
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not JSON".utf8).write(to: file)
+        XCTAssertNil(PrivateState.load([String].self, .browserSites))
+        XCTAssertFalse(PrivateState.unreadable.contains(.browserSites))
+    }
+
     func testExternalRouteRequiresOneWebAddress() throws {
         for text in ["anydrop://other?url=https://example.org", "anydrop://add?url=word",
                      "anydrop://add?url=https://example.org&url=https://example.net"] {

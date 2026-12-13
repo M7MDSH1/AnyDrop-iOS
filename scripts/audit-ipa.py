@@ -26,15 +26,8 @@ def main(path):
         require(len(names) == len(set(names)), 'duplicate archive member')
         for item in REQUIRED:
             require(APP + item in names, 'required bundle component missing')
-        excluded = set(Path(__file__).with_name('excluded-extractors.txt').read_text().split())
         require(not any(n.startswith((APP + 'app/', APP + 'app_packages/')) and n.endswith('.pyc') for n in names),
                 'host-generated Python bytecode')
-        extractors = APP + 'app_packages/yt_dlp/extractor/'
-        for name in names:
-            if name.startswith(extractors):
-                relative = name[len(extractors):].removeprefix('__pycache__/')
-                module = relative.partition('/')[0].partition('.')[0]
-                require(module not in excluded, 'excluded upstream extractor present')
         for member in archive.infolist():
             name = PurePosixPath(member.filename)
             require('..' not in name.parts and not name.is_absolute() and name.parts[0] == 'Payload',

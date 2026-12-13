@@ -129,8 +129,6 @@ enum Downloader {
         guard reply.ok else {
             let message: String
             switch reply.code {
-            case "media":
-                message = String(localized: "Check the link, connection and site sign-in. If the publisher offers a download link, paste it here.")
             case "storage":
                 message = String(localized: "This download exceeds the available storage or the 8 GiB limit.")
             case "cancelled": message = String(localized: "Download cancelled.")

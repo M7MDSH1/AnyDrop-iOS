@@ -14,11 +14,10 @@ from anydrop_network import decode_response, web_url
 
 
 class EnginePolicyTests(unittest.TestCase):
-    def test_remaining_extractors_load(self):
+    def test_extractors_load(self):
         from yt_dlp.extractor import gen_extractor_classes
         registered = {ie.ie_key(): ie for ie in gen_extractor_classes()}
-        self.assertTrue({'Generic', 'Youtube', 'YoutubeSearch'}.issubset(registered))
-        self.assertFalse({'Vimeo', 'Dailymotion', 'GoogleDrive'} & registered.keys())
+        self.assertTrue({'Generic', 'Youtube', 'YoutubeSearch', 'Vimeo', 'Dailymotion', 'GoogleDrive'}.issubset(registered))
         for ie in registered.values():
             self.assertIsInstance(ie.real_class, type)
 
@@ -47,6 +46,11 @@ class EnginePolicyTests(unittest.TestCase):
             self.assertEqual(session.cookiejar.get_cookie_header(args['url']), 'sample=demo')
             self.assertFalse(session.cookiejar.get_cookie_header('https://child.example.org'))
             self.assertFalse(session.cookiejar.get_cookie_header('http://example.org'))
+        # A short link signs in with its site's cookies: youtu.be goes to youtube.com.
+        args = {'url': 'https://youtu.be/x', 'cookies': [
+            {'name': 'SID', 'value': 'demo', 'domain': '.youtube.com', 'path': '/', 'secure': True}]}
+        with engine._session(engine._options(engine._Log(), args), args) as session:
+            self.assertEqual(session.cookiejar.get_cookie_header('https://www.youtube.com/watch?v=x'), 'SID=demo')
 
 
 if __name__ == '__main__':

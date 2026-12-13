@@ -9,10 +9,33 @@ static NSError *StatusError(NSString *step, PyStatus status) {
     return PythonError([NSString stringWithFormat:@"%@: %s", step, status.err_msg ? status.err_msg : "unknown error"]);
 }
 
-/// Bridge errors may carry request data and filesystem paths.
+/// The raised Python exception as text, with its traceback; clears it. Needs the GIL.
 static NSString *TakeException(void) {
+    PyObject *exception = PyErr_GetRaisedException();
+    if (exception == NULL) return @"Python failed without an exception";
+
+    NSString *text = nil;
+    PyObject *traceback = PyImport_ImportModule("traceback");
+    PyObject *lines = traceback ? PyObject_CallMethod(traceback, "format_exception", "O", exception) : NULL;
+    PyObject *separator = PyUnicode_FromString("");
+    PyObject *joined = (lines && separator) ? PyUnicode_Join(separator, lines) : NULL;
+    const char *utf8 = joined ? PyUnicode_AsUTF8(joined) : NULL;
+    if (utf8 != NULL) text = [NSString stringWithUTF8String:utf8];
+    Py_XDECREF(joined);
+    Py_XDECREF(separator);
+    Py_XDECREF(lines);
+    Py_XDECREF(traceback);
+
+    if (text == nil) {
+        PyErr_Clear();
+        PyObject *plain = PyObject_Str(exception);
+        const char *plainUtf8 = plain ? PyUnicode_AsUTF8(plain) : NULL;
+        text = plainUtf8 ? [NSString stringWithUTF8String:plainUtf8] : @"Python error";
+        Py_XDECREF(plain);
+    }
     PyErr_Clear();
-    return @"The embedded media engine could not complete this operation.";
+    Py_DECREF(exception);
+    return text;
 }
 
 /// Starts Python the way python.org's iOS guide asks. Returns nil on success.
