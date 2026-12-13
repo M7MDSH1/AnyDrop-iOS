@@ -70,6 +70,52 @@ final class AppUITests: XCTestCase {
         }
     }
 
+    func testDeniedPhotosKeepsVideoForFilesExport() throws {
+        guard let name = ProcessInfo.processInfo.environment["AUDIT_FILE_STEM"] else {
+            throw XCTSkip("Requires the controlled simulator library fixture")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        app.tabBars.buttons["Library"].tap()
+        let item = libraryItem(app, name)
+        XCTAssertTrue(item.waitForExistence(timeout: 20))
+
+        let menu = app.buttons["library.more.\(name)"]
+        menu.tap()
+        app.buttons["Save to Photos"].tap()
+        XCTAssertTrue(app.staticTexts["Photo Library permission required"].waitForExistence(timeout: 45))
+        XCTAssertTrue(item.exists)
+
+        menu.tap()
+        app.buttons["Save to Files"].tap()
+        let destination = "AnyDrop Audit Exports"
+        let folder = app.staticTexts[destination].firstMatch
+        if !folder.waitForExistence(timeout: 8) {
+            let local = app.cells.containing(.staticText, identifier: "On My iPhone").firstMatch
+            if local.exists && local.isHittable { local.tap() }
+            let shared = app.cells.containing(.staticText, identifier: "AnyDrop").firstMatch
+            if shared.waitForExistence(timeout: 8) && shared.isHittable { shared.tap() }
+        }
+        XCTAssertTrue(folder.waitForExistence(timeout: 15) && folder.isHittable)
+        let tile = app.cells.containing(.staticText, identifier: destination).firstMatch
+        if tile.exists && tile.isHittable {
+            tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        } else {
+            // The icon opens the folder. The filename below it can receive taps without navigating.
+            folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                .withOffset(CGVector(dx: 0, dy: -40)).tap()
+        }
+        let previousFolderItem = app.cells.containing(.staticText, identifier: name).firstMatch
+        XCTAssertTrue(previousFolderItem.waitForNonExistence(timeout: 10))
+        let save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10) && save.isEnabled)
+        keepScreenshot(app, "files-export-destination")
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 20))
+        XCTAssertTrue(libraryItem(app, name).exists)
+    }
+
     func testDirectSubtitleFromDeckReachesLibrary() throws {
         guard let https = ProcessInfo.processInfo.environment["FIXTURE_HTTPS_BASE"] else {
             throw XCTSkip("FIXTURE_HTTPS_BASE is unset")

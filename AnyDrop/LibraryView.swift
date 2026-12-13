@@ -293,7 +293,7 @@ private struct InfoSheet: View {
 
     /// The video's own page, else the link it was downloaded from.
     private var source: URL? {
-        (FileTags.get(FileTags.page, of: file) ?? FileTags.get(FileTags.source, of: file)).flatMap(URL.init(string:))
+        FileTags.get(FileTags.page, of: file).flatMap(WebLink.parse)
     }
 
     var body: some View {

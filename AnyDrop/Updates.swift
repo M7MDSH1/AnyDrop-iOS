@@ -20,6 +20,14 @@ enum Releases {
         return try release(from: data)
     }
 
+    static func isReleasePage(_ url: URL) -> Bool {
+        guard let valid = WebLink.parse(url.absoluteString), valid.scheme == "https",
+              valid.host?.lowercased() == "github.com", valid.port == nil, valid.query == nil,
+              valid.fragment == nil else { return false }
+        let path = valid.pathComponents
+        return path.count == 6 && Array(path.prefix(5)) == ["/", "M7MDSH1", "AnyDrop-iOS", "releases", "tag"]
+    }
+
     /// The first release in GitHub's list that isn't a draft.
     static func release(from data: Data) throws -> Release? {
         struct Item: Decodable {
@@ -29,7 +37,7 @@ enum Releases {
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let item = try decoder.decode([Item].self, from: data).first(where: { !$0.draft }) else { return nil }
+        guard let item = try decoder.decode([Item].self, from: data).first(where: { !$0.draft }), isReleasePage(item.htmlUrl) else { return nil }
         return Release(version: item.tagName.hasPrefix("v") ? String(item.tagName.dropFirst()) : item.tagName,
                        page: item.htmlUrl)
     }
@@ -91,7 +99,7 @@ final class Updates {
             release = latest
             keep(latest)
         }
-        guard let release, Releases.isNewer(release.version, than: version) else { return }
+        guard let release, Releases.isReleasePage(release.page), Releases.isNewer(release.version, than: version) else { return }
         status = .available(release)
         let putOff = defaults.string(forKey: "updateLater") == release.version
             && defaults.double(forKey: "updateLaterUntil") > Date.now.timeIntervalSince1970

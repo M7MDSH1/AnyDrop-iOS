@@ -32,13 +32,13 @@ final class Browser {
 
     init() {
         let defaults = UserDefaults.standard
-        let saved = Self.load(Saved.self, "browserTabs")
+        let saved = PrivateState.load(Saved.self, .browserTabs)
         var restored = (saved?.tabs ?? []).map { BrowserTab(url: $0.url, title: $0.title) }
         if restored.isEmpty { restored = [BrowserTab(url: nil)] }
         tabs = restored
         tab = restored[min(max(saved?.current ?? 0, 0), restored.count - 1)]
-        history = Self.load([Visit].self, "browserHistory") ?? []
-        sites = Self.load([Site].self, "browserSites") ?? Sites.defaults
+        history = PrivateState.load([Visit].self, .browserHistory) ?? []
+        sites = PrivateState.load([Site].self, .browserSites) ?? Sites.defaults
         adsAllowed = Set(defaults.stringArray(forKey: "adsAllowedSites") ?? [])
         translated = Set(defaults.stringArray(forKey: "translatedSites") ?? [])
         language = defaults.string(forKey: "translateTo") ?? Translate.language(of: Locale.preferredLanguages.first ?? "en")
@@ -103,7 +103,7 @@ final class Browser {
         let kept = tabs.map { tab in
             Saved.Tab(url: tab.onStart ? nil : Self.web(tab.address), title: tab.title)
         }
-        Self.save(Saved(tabs: kept, current: tabs.firstIndex { $0 === tab } ?? 0), "browserTabs")
+        PrivateState.save(Saved(tabs: kept, current: tabs.firstIndex { $0 === tab } ?? 0), .browserTabs)
     }
 
     // MARK: History and sites
@@ -113,48 +113,48 @@ final class Browser {
         let list = History.record(history, url: url.absoluteString, title: title, at: .now)
         guard list != history else { return }
         history = list
-        Self.save(history, "browserHistory")
+        PrivateState.save(history, .browserHistory)
     }
 
     /// Remove from history: every visit to [url].
     func forget(_ url: String) {
         history.removeAll { $0.url == url }
-        Self.save(history, "browserHistory")
+        PrivateState.save(history, .browserHistory)
     }
 
     func clearHistory() {
         history = []
-        Self.save(history, "browserHistory")
+        PrivateState.save(history, .browserHistory)
     }
 
     func addSite(_ site: Site) {
         sites.append(site)
-        Self.save(sites, "browserSites")
+        PrivateState.save(sites, .browserSites)
     }
 
     func replace(_ old: Site, with new: Site) {
         guard let index = sites.firstIndex(of: old) else { return }
         sites[index] = new
-        Self.save(sites, "browserSites")
+        PrivateState.save(sites, .browserSites)
     }
 
     func remove(_ site: Site) {
         guard let index = sites.firstIndex(of: site) else { return }
         sites.remove(at: index)
-        Self.save(sites, "browserSites")
+        PrivateState.save(sites, .browserSites)
     }
 
     func moveToTop(_ site: Site) {
         guard let index = sites.firstIndex(of: site) else { return }
         let moving = sites.remove(at: index)
         sites.insert(moving, at: 0)
-        Self.save(sites, "browserSites")
+        PrivateState.save(sites, .browserSites)
     }
 
     /// Restore default sites: the defaults are used again, as before the first change.
     func restoreSites() {
         sites = Sites.defaults
-        UserDefaults.standard.removeObject(forKey: "browserSites")
+        PrivateState.save(sites, .browserSites)
     }
 
     // MARK: Ads
@@ -221,7 +221,7 @@ final class Browser {
 
     /// [url] when it is a web page: only those are kept.
     static func web(_ url: URL?) -> URL? {
-        url?.scheme == "http" || url?.scheme == "https" ? url : nil
+        url.flatMap { WebLink.parse($0.absoluteString) }
     }
 
     private struct Saved: Codable {
@@ -231,14 +231,6 @@ final class Browser {
         }
         var tabs: [Tab]
         var current: Int
-    }
-
-    private static func load<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
-        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
-    }
-
-    private static func save(_ value: some Encodable, _ key: String) {
-        UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: key)
     }
 }
 
@@ -319,6 +311,7 @@ final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelega
 
     /// Loads [url] here, once the ad rules are ready, with its site's ad setting.
     func open(_ url: URL) {
+        guard Browser.web(url) != nil else { return }
         onStart = false
         asleep = false
         Task {
@@ -480,6 +473,14 @@ final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelega
         }
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        let allowed = navigationAction.targetFrame?.isMainFrame == false || url?.absoluteString == "about:blank"
+            || Browser.web(url) != nil
+        decisionHandler(allowed ? .allow : .cancel)
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         failure = nil
         translation = nil
@@ -513,7 +514,9 @@ final class BrowserTab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelega
     /// pop-under ads do, don't open at all.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.navigationType == .linkActivated { webView.load(navigationAction.request) }
+        if navigationAction.navigationType == .linkActivated, Browser.web(navigationAction.request.url) != nil {
+            webView.load(navigationAction.request)
+        }
         return nil
     }
 

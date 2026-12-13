@@ -3,6 +3,19 @@ import XCTest
 @testable import AnyDrop
 
 final class BackgroundDownloadTests: XCTestCase {
+    @MainActor func testSavedResumeStateIsExcludedFromBackup() throws {
+        let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let downloader = BackgroundDownloader(configuration: .ephemeral, resumeFolder: folder)
+        let id = UUID().uuidString
+        let bytes = Data([1, 2, 3])
+        downloader.keepResumeData(bytes, for: id)
+        XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(id)), bytes)
+        downloader.discard(id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(id).path))
+    }
+
     @MainActor func testDirectLinkEligibility() throws {
         let url = try XCTUnwrap(BackgroundDownloader.directURL("https://example.com/test.MP4?signature=a%2Fb"))
         XCTAssertEqual(url.query, "signature=a%2Fb")
@@ -64,6 +77,9 @@ final class BackgroundDownloadTests: XCTestCase {
                                    headerFields: ["Content-Type": "text/html"])
         XCTAssertThrowsError(try BackgroundDownloader.validate(partial, file: file))
         XCTAssertThrowsError(try BackgroundDownloader.validate(html, file: file))
+        let short = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                    headerFields: ["Content-Length": "10"])
+        XCTAssertThrowsError(try BackgroundDownloader.validate(short, file: file))
     }
 
     private func fixtureURL(_ name: String) throws -> URL {

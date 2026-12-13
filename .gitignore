@@ -12,3 +12,11 @@ xcuserdata/
 .DS_Store
 # Python bytecode from running the engine or the test server on a PC
 __pycache__/
+
+# Developer signing and local configuration
+*.p8
+*.p12
+*.mobileprovision
+.env
+.env.*
+!.env.example

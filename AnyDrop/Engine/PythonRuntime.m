@@ -68,20 +68,15 @@ static NSError *StartPython(void) {
     PyConfig_Clear(&config);
     if (PyStatus_Exception(status)) return StatusError(@"Python start", status);
 
-    // AnyDrop's own code (app) and its packages (app_packages) go on the import path as site folders,
-    // so any .pth files in the packages work too.
     NSError *failure = nil;
-    PyObject *site = PyImport_ImportModule("site");
+    PyObject *modulePath = PySys_GetObject("path");  // borrowed
     for (NSString *folder in @[@"app", @"app_packages"]) {
-        const char *path = [resources stringByAppendingPathComponent:folder].UTF8String;
-        PyObject *added = site ? PyObject_CallMethod(site, "addsitedir", "s", path) : NULL;
-        if (added == NULL) {
-            failure = PythonError(TakeException());
-            break;
-        }
-        Py_DECREF(added);
+        NSString *directory = [resources stringByAppendingPathComponent:folder];
+        PyObject *path = PyUnicode_DecodeFSDefault(directory.fileSystemRepresentation);
+        if (!modulePath || !path || PyList_Append(modulePath, path) < 0) failure = PythonError(TakeException());
+        Py_XDECREF(path);
+        if (failure) break;
     }
-    Py_XDECREF(site);
 
     PyEval_SaveThread();  // from now on any thread may take the GIL
     return failure;

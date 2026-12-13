@@ -34,10 +34,20 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         self.configuration = configuration
         self.resumeFolder = resumeFolder
         super.init()
+        if FileManager.default.fileExists(atPath: resumeFolder.path) {
+            try? excludeResumeFolderFromBackup()
+        }
+    }
+
+    private func excludeResumeFolderFromBackup() throws {
+        var folder = resumeFolder
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
     }
 
     static func directURL(_ link: String) -> URL? {
-        guard let url = URL(string: link), url.scheme?.lowercased() == "https", url.host != nil,
+        guard let url = WebLink.parse(link), url.scheme?.lowercased() == "https", url.host != nil,
               url.user == nil, url.password == nil,
               ["mp4", "mkv"].contains(url.pathExtension.lowercased()) || Subtitles.isFile(url) else { return nil }
         return url
@@ -67,6 +77,7 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         guard let data, let url = resumeFile(for: id) else { return }
         do {
             try FileManager.default.createDirectory(at: resumeFolder, withIntermediateDirectories: true)
+            try excludeResumeFolderFromBackup()
             #if os(iOS)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             #else
@@ -94,6 +105,10 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                                 didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                                 totalBytesExpectedToWrite: Int64) {
+        if max(totalBytesWritten, totalBytesExpectedToWrite) > 8 * 1024 * 1024 * 1024 {
+            downloadTask.cancel()
+            return
+        }
         MainActor.assumeIsolated {
             receive?(downloadTask, .progress(bytes: totalBytesWritten,
                                              total: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil))
@@ -104,6 +119,9 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
                                 didFinishDownloadingTo location: URL) {
         MainActor.assumeIsolated {
             do {
+                if downloadTask.originalRequest?.url?.scheme == "https", downloadTask.response?.url?.scheme != "https" {
+                    throw URLError(.secureConnectionFailed)
+                }
                 try Self.validate(downloadTask.response, file: location)
                 receive?(downloadTask, .file(location))
             } catch {
@@ -114,14 +132,18 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
 
     nonisolated static func validate(_ response: URLResponse?, file: URL) throws {
         guard let http = response as? HTTPURLResponse, [200, 206].contains(http.statusCode),
-              let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > 0 else {
+              let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > 0, bytes <= 8 * 1024 * 1024 * 1024 else {
             throw URLError(.badServerResponse)
         }
         let mime = http.mimeType?.lowercased() ?? ""
         guard !["text/html", "application/xhtml+xml", "application/json",
                 "application/dash+xml", "application/vnd.apple.mpegurl", "application/x-mpegurl"].contains(mime)
         else { throw URLError(.cannotDecodeContentData) }
-        if http.statusCode == 200 { return }
+        if http.statusCode == 200 {
+            if http.value(forHTTPHeaderField: "Content-Encoding") == nil, http.expectedContentLength >= 0,
+               http.expectedContentLength != Int64(bytes) { throw URLError(.badServerResponse) }
+            return
+        }
         if http.statusCode == 206,
            let range = http.value(forHTTPHeaderField: "Content-Range"),
            let total = range.split(separator: "/").last.flatMap({ Int($0) }), total == bytes { return }

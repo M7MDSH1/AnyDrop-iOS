@@ -245,8 +245,9 @@ final class PhotoExports {
               let file = file(for: record), id(of: file) == record.id else { return }
         do {
             try FilesExport.keepSubtitle(of: file)
+            let subtitle = Subtitles.file(of: file)
             try FileManager.default.removeItem(at: file)
-            Subtitles.forget(file)
+            if let subtitle { try? FileManager.default.removeItem(at: subtitle) }
             files.removeValue(forKey: record.id)
             libraryChanged?()
         } catch {
